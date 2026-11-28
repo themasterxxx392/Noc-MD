@@ -131,7 +131,7 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
     votado = true
     guardarCooldown(clave, ahora + COOLDOWN_MS)
 
-    await conn.reply(m.chat, `❀ Votaste por *${nombre}* (*${personaje.serie}*)\n> Su nuevo valor es *${nuevo.toLocaleString()}* 🪙`, m)
+    await conn.reply(m.chat, `❀ Votaste por *${nombre}* (*${personaje.serie}*)\n> Su nuevo valor es *${nuevo.toLocaleString()}*`, m)
   } catch (error) {
     console.error('Error en vote:', error.message)
     await m.reply(`⚠︎ Se ha producido un problema al votar.\n> Usa *${usedPrefix}report* para informarlo.\n\n${error.message}`)
