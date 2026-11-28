@@ -5,7 +5,6 @@ const FILE_PATH = new URL('../lib/characters.json', import.meta.url)
 const VOTO_MIN = 100
 const VOTO_MAX = 200
 const COOLDOWN_MS = 60 * 60 * 1000
-const MAX_OPCIONES = 5
 
 const votando = new Set()
 const cooldowns = new Map()
@@ -90,13 +89,7 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
   const coincidencias = buscar(personajes, consulta)
 
   if (!coincidencias.length) {
-    return m.reply(`ꕥ No encontré ningún personaje llamado *${consulta}*.`)
-  }
-
-  if (coincidencias.length > 1) {
-    const lista = coincidencias.slice(0, MAX_OPCIONES).map(p => `> ❒ *${p.name}* (${p.serie})`).join('\n')
-    const ejemplo = `${coincidencias[0].name} ${coincidencias[0].serie}`
-    return conn.reply(m.chat, `ꕥ Encontré varios personajes con ese nombre:\n\n${lista}${coincidencias.length > MAX_OPCIONES ? `\n> ...y ${coincidencias.length - MAX_OPCIONES} más` : ''}\n\n> ✩ Escribe el nombre completo, o el nombre y la serie.\n> ✩ Ejemplo: \`${usedPrefix + command} ${ejemplo}\``, m)
+    return m.reply('ꕥ No se encontró ese personaje.')
   }
 
   const personaje = coincidencias[0]
