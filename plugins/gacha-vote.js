@@ -68,14 +68,9 @@ function buscar(personajes, consulta) {
 
   let lista = personajes.filter(p => completo(p) === q)
   if (!lista.length) lista = personajes.filter(p => normalizar(p.name) === q)
-  if (!lista.length) lista = personajes.filter(p => normalizar(p.name).startsWith(q))
-  if (!lista.length) lista = personajes.filter(p => normalizar(p.name).includes(q))
-  if (!lista.length) lista = personajes.filter(p => completo(p).includes(q))
 
   return lista
 }
-
-const tag = (jid) => `@${String(jid).split('@')[0]}`
 
 const handler = async (m, { conn, text, usedPrefix, command }) => {
   const sender = m.sender
@@ -136,10 +131,7 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
     votado = true
     guardarCooldown(clave, ahora + COOLDOWN_MS)
 
-    await conn.sendMessage(m.chat, {
-      text: `❀ ${tag(sender)} votó por *${nombre}*\n✰ Valor » *${anterior.toLocaleString()}* ➩ *${nuevo.toLocaleString()}* 🪙 (+${aumento})\n❖ Fuente » *${personaje.serie}*`,
-      mentions: [sender]
-    }, { quoted: m })
+    await conn.reply(m.chat, `❀ Votaste por *${nombre}* (*${personaje.serie}*)\n> Su nuevo valor es *${nuevo.toLocaleString()}* 🪙`, m)
   } catch (error) {
     console.error('Error en vote:', error.message)
     await m.reply(`⚠︎ Se ha producido un problema al votar.\n> Usa *${usedPrefix}report* para informarlo.\n\n${error.message}`)
