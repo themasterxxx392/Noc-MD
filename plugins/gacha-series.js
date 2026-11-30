@@ -111,8 +111,8 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     const porcentaje = Math.round((reclamadosCount / totalChars) * 100)
     const cabecera =
       `*❀ Fuente: \`${serie.name}\`*\n\n` +
-      `❏ Personajes » *${totalChars}*\n` +
-      `♡ Reclamados » *${reclamadosCount} (${porcentaje}%)*\n` +
+      `❏ Personajes » `${totalChars}`\n` +
+      `♡ Reclamados » `${reclamadosCount} (${porcentaje}%)`\n` +
       `❏ Lista de personajes:\n\n`
 
     if (lineas.length <= MAX_POR_PAGINA) {
