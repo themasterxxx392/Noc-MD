@@ -6,18 +6,45 @@ const MAX_POR_PAGINA = 80
 
 let cache = { mtime: 0, series: [] }
 
+function extraerSerie(id, s) {
+  if (Array.isArray(s)) {
+    return {
+      id: String(id),
+      name: String(id),
+      tags: [],
+      characters: s
+    }
+  }
+  const chars = Array.isArray(s?.characters)
+    ? s.characters
+    : Array.isArray(s?.personajes)
+      ? s.personajes
+      : Array.isArray(s?.list)
+        ? s.list
+        : []
+  const tags = Array.isArray(s?.tags) ? s.tags : []
+  return {
+    id: String(id),
+    name: String(s?.name || s?.nombre || id || 'Desconocido'),
+    tags,
+    characters: chars
+  }
+}
+
 async function cargarSeries() {
   const { mtimeMs } = await fs.stat(FILE_PATH)
   if (mtimeMs !== cache.mtime) {
     const data = JSON.parse(await fs.readFile(FILE_PATH, 'utf-8'))
+    let listaSeries = []
+    if (Array.isArray(data)) {
+      listaSeries = data.map((s, idx) => extraerSerie(s?.id || s?.name || idx, s))
+    } else if (data && typeof data === 'object') {
+      const fuente = data.series && typeof data.series === 'object' ? data.series : data
+      listaSeries = Object.entries(fuente).map(([id, s]) => extraerSerie(id, s))
+    }
     cache = {
       mtime: mtimeMs,
-      series: Object.entries(data).map(([id, s]) => ({
-        id,
-        name: String(s?.name || 'Desconocido'),
-        tags: Array.isArray(s?.tags) ? s.tags : [],
-        characters: Array.isArray(s?.characters) ? s.characters : []
-      }))
+      series: listaSeries.filter(s => Array.isArray(s.characters))
     }
   }
   return cache.series
@@ -41,6 +68,14 @@ function buscarSerie(seriesList, query) {
   )
 }
 
+function tieneValorReclamo(val) {
+  if (val === null || val === undefined) return false
+  if (typeof val === 'boolean') return val
+  if (typeof val === 'number') return val > 0
+  const s = String(val).trim()
+  return s.length > 0 && s !== '0' && s.toLowerCase() !== 'null' && s.toLowerCase() !== 'undefined' && s.toLowerCase() !== 'false'
+}
+
 async function obtenerIdsReclamados() {
   const reclamados = new Set()
   try {
@@ -48,14 +83,62 @@ async function obtenerIdsReclamados() {
     const filas = Array.isArray(res) ? res : (res && Array.isArray(res.rows) ? res.rows : [])
     for (let i = 0; i < filas.length; i++) {
       const fila = filas[i]
-      const charId = fila && (fila.character_id || fila.char_id || fila.id)
-      const owner = fila && (fila.owner || fila.user_id || fila.claimant || fila.claimed_by)
-      if (charId && owner) {
-        reclamados.add(String(charId))
+      if (!fila || typeof fila !== 'object') continue
+
+      const posiblesIds = []
+      let marcadoComoReclamado = false
+
+      for (const [k, v] of Object.entries(fila)) {
+        const clave = String(k).toLowerCase()
+        if (clave.includes('id') || clave.includes('char') || clave === 'character') {
+          if (v !== null && v !== undefined && String(v).trim() !== '') {
+            posiblesIds.push(String(v).trim())
+          }
+        }
+        if (
+          clave.includes('owner') ||
+          clave.includes('user') ||
+          clave.includes('claim') ||
+          clave.includes('dueno') ||
+          clave.includes('dueño') ||
+          clave.includes('holder') ||
+          clave.includes('jid') ||
+          clave.includes('reclam')
+        ) {
+          if (tieneValorReclamo(v)) marcadoComoReclamado = true
+        }
+      }
+
+      if (marcadoComoReclamado) {
+        for (let j = 0; j < posiblesIds.length; j++) {
+          reclamados.add(posiblesIds[j])
+        }
       }
     }
   } catch {}
   return reclamados
+}
+
+function personajeReclamado(c, reclamadosSet) {
+  if (!c || typeof c !== 'object') return false
+  const idStr = c.id !== undefined && c.id !== null ? String(c.id).trim() : ''
+  const nameStr = c.name !== undefined && c.name !== null ? normalizar(c.name) : ''
+  if (idStr && reclamadosSet.has(idStr)) return true
+  if (nameStr && reclamadosSet.has(nameStr)) return true
+
+  return (
+    tieneValorReclamo(c.claimed) ||
+    tieneValorReclamo(c.owner) ||
+    tieneValorReclamo(c.claimedBy) ||
+    tieneValorReclamo(c.claimed_by) ||
+    tieneValorReclamo(c.userId) ||
+    tieneValorReclamo(c.user_id) ||
+    tieneValorReclamo(c.user) ||
+    tieneValorReclamo(c.reclamado) ||
+    tieneValorReclamo(c.dueno) ||
+    tieneValorReclamo(c.dueño) ||
+    tieneValorReclamo(c.holder)
+  )
 }
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
@@ -100,7 +183,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     let reclamadosCount = 0
 
     const lineas = serie.characters.map((c) => {
-      const estaReclamado = reclamadosSet.has(String(c.id)) || Boolean(c.claimed || c.owner)
+      const estaReclamado = personajeReclamado(c, reclamadosSet)
       if (estaReclamado) reclamadosCount += 1
       const nombre = c.name || 'Sin nombre'
       const valor = c.value !== undefined && c.value !== null ? c.value : 0
