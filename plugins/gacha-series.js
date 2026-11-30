@@ -1,8 +1,8 @@
 import { promises as fs } from 'fs'
-import db from '../lib/database.js'
+import { db } from '../lib/database.js'
 
 const FILE_PATH = new URL('../lib/characters.json', import.meta.url)
-const MAX_POR_PAGINA = 100
+const MAX_POR_PAGINA = 80
 
 let cache = { mtime: 0, series: [] }
 
@@ -140,6 +140,6 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
 handler.help = ['series', 'animeinfo']
 handler.tags = ['gacha']
-handler.command = ['series', 'animeinfo']
+handler.command = ['series', 'serie', 'animeinfo']
 
 export default handler
