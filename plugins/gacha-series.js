@@ -1,7 +1,8 @@
 import { promises as fs } from 'fs'
+import db from '../lib/database.js'
 
 const FILE_PATH = new URL('../lib/characters.json', import.meta.url)
-const MAX_POR_PAGINA = 100
+const MAX_POR_PAGINA = 80
 
 let cache = { mtime: 0, series: [] }
 
@@ -40,6 +41,23 @@ function buscarSerie(seriesList, query) {
   )
 }
 
+async function obtenerIdsReclamados() {
+  const reclamados = new Set()
+  try {
+    const res = await db.query('SELECT * FROM gacha_characters', [])
+    const filas = Array.isArray(res) ? res : (res && Array.isArray(res.rows) ? res.rows : [])
+    for (let i = 0; i < filas.length; i++) {
+      const fila = filas[i]
+      const charId = fila && (fila.character_id || fila.char_id || fila.id)
+      const owner = fila && (fila.owner || fila.user_id || fila.claimant || fila.claimed_by)
+      if (charId && owner) {
+        reclamados.add(String(charId))
+      }
+    }
+  } catch {}
+  return reclamados
+}
+
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   try {
     const seriesList = await cargarSeries()
@@ -47,10 +65,10 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       return m.reply('⚠️ No hay series cargadas en `./lib/characters.json`.')
     }
 
+    const cmd = String(command || '').toLowerCase()
     const textoArg = (args || []).join(' ').trim()
 
-    // Sin argumentos: listar todas las series disponibles
-    if (!textoArg) {
+    if (cmd === 'series' || cmd === 'serie') {
       const totalPersonajes = seriesList.reduce((acc, s) => acc + s.characters.length, 0)
       const lista = seriesList
         .map((s, i) => `${i + 1}. *${s.name}* (${s.characters.length})`)
@@ -59,53 +77,69 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       const mensaje =
         `❀ *Series en el gacha* (${seriesList.length} series • ${totalPersonajes.toLocaleString()} personajes)\n\n` +
         `${lista}\n\n` +
-        `> Usa *${usedPrefix}${command} <nombre de la serie>* para ver sus personajes.`
+        `> Usa *${usedPrefix}animeinfo <nombre de la serie>* para ver su información.`
 
       return conn.sendMessage(m.chat, { text: mensaje }, { quoted: m })
     }
 
-    // Con argumento: buscar serie y mostrar sus personajes
+    if (!textoArg) {
+      return m.reply(`❖ Usa *${usedPrefix}${command} <nombre de la serie>* para ver su información.`)
+    }
+
     const serie = buscarSerie(seriesList, textoArg)
     if (!serie) {
-      return m.reply(`ꕥ No encontré ninguna serie que coincida con *${textoArg}*. Usa *${usedPrefix}${command}* para ver la lista.`)
+      return m.reply(`ꕥ No encontré ninguna serie que coincida con *${textoArg}*. Usa *${usedPrefix}series* para ver la lista.`)
     }
 
     if (!serie.characters.length) {
       return m.reply(`ꕥ La serie *${serie.name}* no tiene personajes registrados.`)
     }
 
-    const nombres = serie.characters.map((c, i) => `${i + 1}. ${c.name || 'Sin nombre'}`)
+    const reclamadosSet = await obtenerIdsReclamados()
+    const totalChars = serie.characters.length
+    let reclamadosCount = 0
 
-    if (nombres.length <= MAX_POR_PAGINA) {
-      const mensaje =
-        `❀ *${serie.name}* (${serie.characters.length} personajes)\n\n` +
-        nombres.join('\n')
+    const lineas = serie.characters.map((c) => {
+      const estaReclamado = reclamadosSet.has(String(c.id)) || Boolean(c.claimed || c.owner)
+      if (estaReclamado) reclamadosCount += 1
+      const nombre = c.name || 'Sin nombre'
+      const valor = c.value !== undefined && c.value !== null ? c.value : 0
+      const estado = estaReclamado ? 'Reclamado' : 'Libre'
+      return `» *${nombre}* (${valor}) • ${estado}`
+    })
 
-      return conn.sendMessage(m.chat, { text: mensaje }, { quoted: m })
+    const porcentaje = Math.round((reclamadosCount / totalChars) * 100)
+    const cabecera =
+      `*❀ Fuente: \`${serie.name}\`*\n\n` +
+      `❏ Personajes » *${totalChars}*\n` +
+      `♡ Reclamados » *${reclamadosCount} (${porcentaje}%)*\n` +
+      `❏ Lista de personajes:\n\n`
+
+    if (lineas.length <= MAX_POR_PAGINA) {
+      return conn.sendMessage(m.chat, { text: cabecera + lineas.join('\n') }, { quoted: m })
     }
 
-    // Si la serie tiene muchísimos personajes, los divide en partes para no cortar el mensaje
-    for (let i = 0; i < nombres.length; i += MAX_POR_PAGINA) {
-      const parte = nombres.slice(i, i + MAX_POR_PAGINA)
+    for (let i = 0; i < lineas.length; i += MAX_POR_PAGINA) {
+      const parte = lineas.slice(i, i + MAX_POR_PAGINA)
       const numParte = Math.floor(i / MAX_POR_PAGINA) + 1
-      const totalPartes = Math.ceil(nombres.length / MAX_POR_PAGINA)
-      const encabezado =
+      const totalPartes = Math.ceil(lineas.length / MAX_POR_PAGINA)
+      const tituloParte =
         i === 0
-          ? `❀ *${serie.name}* (${serie.characters.length} personajes) — Parte ${numParte}/${totalPartes}\n\n`
-          : `❀ *${serie.name}* — Parte ${numParte}/${totalPartes}\n\n`
+          ? cabecera.replace('❏ Lista de personajes:\n\n', `❏ Lista de personajes (Parte ${numParte}/${totalPartes}):\n\n`)
+          : `*❀ Fuente: \`${serie.name}\`* (Parte ${numParte}/${totalPartes})\n\n`
 
-      await conn.sendMessage(m.chat, { text: encabezado + parte.join('\n') }, { quoted: m })
+      await conn.sendMessage(m.chat, { text: tituloParte + parte.join('\n') }, { quoted: m })
     }
   } catch (error) {
-    console.error('Error en series:', error.message)
+    console.error('Error en series/animeinfo:', error.message)
     await m.reply(
-      `⚠︎ Se ha producido un problema al consultar las series.\n> Usa *${usedPrefix}report* para informarlo.\n\n${error.message}`
+      `> ✿︎ Ocurrió un error al consultar la información de la serie.\n> *[Detalle: ${error.message}]*`
     )
   }
 }
 
-handler.help = ['series']
+handler.help = ['series', 'animeinfo']
 handler.tags = ['gacha']
-handler.command = ['series', 'serie']
+handler.command = ['series', 'serie', 'animeinfo']
 
 export default handler
