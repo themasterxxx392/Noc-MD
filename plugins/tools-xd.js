@@ -1,41 +1,73 @@
 const GOFILE_REGEX = /(?:https?:\/\/)?gofile\.io\/d\/([A-Za-z0-9_-]+)/i
+const GOFILE_TOKEN = 'pq4KiMnNUt8TniyWp395UFlJmZKsmZc6'
+const GOFILE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36'
 
-async function obtenerTokenInvitado() {
-  try {
-    const resp = await fetch('https://api.gofile.io/accounts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    })
-    const json = await resp.json().catch(() => null)
-    if (json?.status === 'ok' && json?.data?.token) {
-      return json.data.token
+function recolectarUrls(obj, encontrados = new Set()) {
+  if (!obj) return encontrados
+  if (typeof obj === 'string') {
+    const matches = obj.match(/https?:\/\/[^\s"'<>]+/gi) || []
+    for (const u of matches) {
+      if (u.includes('gofile.io') || u.includes('/download/') || u.includes('store')) {
+        encontrados.add(u)
+      }
     }
-  } catch {}
-  return null
+    return encontrados
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj) recolectarUrls(item, encontrados)
+    return encontrados
+  }
+  if (typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && /^https?:\/\//i.test(v)) {
+        encontrados.add(v)
+      } else if (
+        typeof v === 'string' &&
+        (k.toLowerCase().includes('link') || k.toLowerCase().includes('url') || k.toLowerCase().includes('download'))
+      ) {
+        encontrados.add(v)
+      } else {
+        recolectarUrls(v, encontrados)
+      }
+    }
+  }
+  return encontrados
 }
 
-async function buscarEnlaceDescarga(code) {
+async function consultarGofile(code) {
   const pageUrl = `https://gofile.io/d/${code}`
-  const token = await obtenerTokenInvitado()
-
   const headers = {
-    'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-  }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-
-  const resp = await fetch(pageUrl, { headers, redirect: 'follow' })
-  const html = await resp.text()
-
-  const urlMatch = html.match(/https?:\/\/[a-z0-9-]+\.gofile\.io\/download\/[^\s"'<>]+/i)
-  if (urlMatch?.[0]) {
-    return { directUrl: urlMatch[0], pageUrl, token }
+    'User-Agent': GOFILE_UA,
+    Accept: 'application/json, text/plain, */*',
+    Authorization: `Bearer ${GOFILE_TOKEN}`,
+    Cookie: `accountToken=${GOFILE_TOKEN}`,
+    Referer: `${pageUrl}/`,
+    Origin: 'https://gofile.io'
   }
 
-  return { directUrl: null, pageUrl, token }
+  const candidatos = [
+    `https://api.gofile.io/contents/${encodeURIComponent(code)}?wt=4fd6sg89d7s6`,
+    `https://api.gofile.io/contents/${encodeURIComponent(code)}`
+  ]
+
+  for (const endpoint of candidatos) {
+    try {
+      const resp = await fetch(endpoint, { headers })
+      const json = await resp.json().catch(() => null)
+      if (json?.status === 'ok' && json?.data) {
+        const urls = [...recolectarUrls(json.data)]
+        const files = json.data?.children && typeof json.data.children === 'object'
+          ? Object.values(json.data.children)
+          : [json.data]
+        return { ok: true, data: json.data, files, urls, pageUrl }
+      }
+      if (json?.status) {
+        return { ok: false, status: json.status, pageUrl }
+      }
+    } catch {}
+  }
+
+  return { ok: false, status: 'sin_respuesta', pageUrl }
 }
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
@@ -48,22 +80,30 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     }
 
     const code = match[1]
-    const info = await buscarEnlaceDescarga(code)
+    const res = await consultarGofile(code)
 
-    if (info.directUrl) {
+    if (res.ok) {
+      const nombres = (res.files || [])
+        .map(f => f?.name || f?.fileName)
+        .filter(Boolean)
+      const directos = res.urls.filter(u => !u.includes('/d/'))
+
       const msg =
-        `❀ *Gofile encontrado*\n\n` +
+        `❀ *Gofile*\n\n` +
         `❏ Código » \`${code}\`\n` +
-        `♡ Enlace directo » ${info.directUrl}\n\n` +
-        `> _Nota: los enlaces directos temporales pueden requerir la misma sesión/headers o no estar disponibles sin cuenta habilitada._`
+        (nombres.length ? `❖ Archivos » \`${nombres.slice(0, 10).join(', ')}\`\n` : '') +
+        (directos.length
+          ? `♡ Enlaces »\n${directos.slice(0, 5).map(u => `• ${u}`).join('\n')}`
+          : `♡ Página » ${res.pageUrl}\n> _Gofile devolvió la metadata pero restringe el enlace directo de descarga sin plan compatible._`)
+
       return conn.sendMessage(m.chat, { text: msg }, { quoted: m })
     }
 
     const fallback =
       `❀ *Gofile*\n\n` +
       `❏ Código » \`${code}\`\n` +
-      `♡ Página » ${info.pageUrl}\n\n` +
-      `> _No se pudo extraer un enlace directo automáticamente desde el HTML; Gofile carga el contenido dinámicamente o restringe el acceso directo por API sin plan compatible._`
+      `♡ Página » ${res.pageUrl}\n\n` +
+      `> _Estado devuelto: \`${res.status}\`. Si este endpoint requiere plan en tu cuenta o firma interna de la web, no se podrá descargar directo desde el bot._`
 
     return conn.sendMessage(m.chat, { text: fallback }, { quoted: m })
   } catch (error) {
