@@ -10,6 +10,18 @@ const TIPOS_MEDIA = {
   stickerMessage: { tipo: 'sticker', ext: 'webp' }
 }
 
+async function reaccionar(conn, m, emoji) {
+  try {
+    if (!conn?.sendMessage || !m?.key) return
+    await conn.sendMessage(m.chat, {
+      react: {
+        text: emoji,
+        key: m.key
+      }
+    })
+  } catch {}
+}
+
 function extraerMedia(m) {
   const candidatos = [m?.quoted, m]
   for (const msg of candidatos) {
@@ -42,11 +54,15 @@ const handler = async (m, { conn, usedPrefix, command }) => {
   try {
     const media = extraerMedia(m)
     if (!media) {
+      await reaccionar(conn, m, '✖️')
       return m.reply(`❖ Responde a un archivo, imagen, video, audio o documento con *${usedPrefix}${command}*.`)
     }
 
+    await reaccionar(conn, m, '🕒')
+
     const buffer = await descargarBuffer(media)
     if (!buffer || !buffer.length) {
+      await reaccionar(conn, m, '✖️')
       return m.reply('⚠️ No pude descargar el archivo.')
     }
 
@@ -63,6 +79,7 @@ const handler = async (m, { conn, usedPrefix, command }) => {
 
     const data = await resp.json().catch(() => ({}))
     if (!resp.ok || data?.success === false || !data?.id) {
+      await reaccionar(conn, m, '✖️')
       const detalle = data?.message || data?.value || `HTTP ${resp.status}`
       return m.reply(`⚠︎ Error al subir a Pixeldrain.\n> *[Detalle: ${detalle}]*`)
     }
@@ -76,9 +93,11 @@ const handler = async (m, { conn, usedPrefix, command }) => {
       `♡ Enlace » ${enlace}\n` +
       `❖ Descarga » ${directo}`
 
-    return conn.sendMessage(m.chat, { text: texto }, { quoted: m })
+    await conn.sendMessage(m.chat, { text: texto }, { quoted: m })
+    await reaccionar(conn, m, '✔️')
   } catch (error) {
     console.error('Error en pixeldrain:', error.message)
+    await reaccionar(conn, m, '✖️')
     await m.reply(
       `> ✿︎ Ocurrió un error al subir el archivo.\n> *[Detalle: ${error.message}]*`
     )
