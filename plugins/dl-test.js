@@ -1,3 +1,8 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { pipeline } from 'stream/promises'
+
 const SAVEFILES_API_KEY = '16471lp3mxt25jmbgb0wo'
 const SAVEFILES_BASE_URL = 'https://savefiles.com/api/file/direct_link'
 const CALIDADES_VALIDAS = new Set(['n', 'h', 'l', 'o'])
@@ -172,52 +177,69 @@ function buscarUrlVideo(payload) {
   return candidatos[0]?.url || null
 }
 
-function obtenerNombreArchivo(resp, urlStr, fallbackCode) {
+function obtenerNombreMp4(resp, urlStr, fallbackCode) {
   const disposition = resp.headers.get('content-disposition') || ''
   const utfMatch = disposition.match(/filename\*=UTF-8''([^;\r\n]+)/i)
   if (utfMatch?.[1]) {
     try {
-      return decodeURIComponent(utfMatch[1]).trim()
+      const limpio = decodeURIComponent(utfMatch[1]).trim()
+      if (limpio) return limpio.replace(/\.[a-z0-9]{1,8}$/i, '') + '.mp4'
     } catch {}
   }
 
   const asciiMatch = disposition.match(/filename="?([^";\r\n]+)"?/i)
   if (asciiMatch?.[1]) {
-    return asciiMatch[1].trim()
+    const limpio = asciiMatch[1].trim()
+    if (limpio) return limpio.replace(/\.[a-z0-9]{1,8}$/i, '') + '.mp4'
   }
 
   try {
     const parsed = new URL(urlStr)
     const ultimoSegmento = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '')
-    if (ultimoSegmento && ultimoSegmento.includes('.')) {
-      return ultimoSegmento
+    if (ultimoSegmento) {
+      return ultimoSegmento.replace(/\.[a-z0-9]{1,8}$/i, '') + '.mp4'
     }
   } catch {}
 
   return `${fallbackCode}.mp4`
 }
 
-async function leerRespuestaEnBuffer(resp) {
-  if (resp.body && typeof resp.body[Symbol.asyncIterator] === 'function') {
-    const chunks = []
-    let total = 0
-    let proximoLog = 25 * 1024 * 1024
-    for await (const chunk of resp.body) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      chunks.push(buf)
-      total += buf.length
-      if (total >= proximoLog) {
-        console.log(`[savefilesdl] descargados ${(total / (1024 * 1024)).toFixed(1)} MB...`)
-        proximoLog += 25 * 1024 * 1024
-      }
-    }
-    return Buffer.concat(chunks)
+async function guardarStreamEnArchivo(resp, tmpPath) {
+  if (!resp.body) {
+    const ab = await resp.arrayBuffer()
+    await fs.promises.writeFile(tmpPath, Buffer.from(ab))
+    return Buffer.byteLength(ab)
   }
-  const ab = await resp.arrayBuffer()
-  return Buffer.from(ab)
+
+  let total = 0
+  let proximoLog = 25 * 1024 * 1024
+
+  const contador = new TransformStream
+    ? null
+    : null
+
+  await pipeline(
+    resp.body,
+    async function* (source) {
+      for await (const chunk of source) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += buf.length
+        if (total >= proximoLog) {
+          console.log(`[savefilesdl] descargados ${(total / (1024 * 1024)).toFixed(1)} MB...`)
+          proximoLog += 25 * 1024 * 1024
+        }
+        yield buf
+      }
+    },
+    fs.createWriteStream(tmpPath)
+  )
+
+  return total
 }
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
+  let tmpPath = null
+
   try {
     const textoActual = extraerTextoDeMsg(m)
     const textoCitado = extraerTextoCitado(m)
@@ -278,7 +300,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       return m.reply('⚠︎ SaveFiles respondió pero no encontré una URL de descarga en la respuesta.')
     }
 
-    console.log('[savefilesdl] 3. descargando archivo sin timeout...')
+    console.log('[savefilesdl] 3. descargando archivo a temporal...')
     const fileResp = await fetch(downloadUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0',
@@ -290,52 +312,39 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       return m.reply(`⚠︎ Error al descargar el archivo desde SaveFiles (HTTP ${fileResp.status}).`)
     }
 
-    const buffer = await leerRespuestaEnBuffer(fileResp)
-    if (!buffer.length) {
+    const mimetype = fileResp.headers.get('content-type') || 'application/octet-stream'
+    const fileName = obtenerNombreMp4(fileResp, downloadUrl, fileCode)
+
+    if (mimetype.startsWith('image/') || /_xt\.(jpe?g|png|webp)/i.test(downloadUrl)) {
+      await reaccionar(conn, m, '✖️')
+      return m.reply('⚠️ SaveFiles devolvió una imagen/miniatura en vez del video.')
+    }
+
+    tmpPath = path.join(os.tmpdir(), `sf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${fileName}`)
+    const bytesDescargados = await guardarStreamEnArchivo(fileResp, tmpPath)
+    const sizeReal = fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : bytesDescargados
+
+    if (!sizeReal) {
       await reaccionar(conn, m, '✖️')
       return m.reply('⚠️ El archivo descargado llegó vacío.')
     }
 
-    const mimetype = fileResp.headers.get('content-type') || 'application/octet-stream'
-    const fileName = obtenerNombreArchivo(fileResp, downloadUrl, fileCode)
-    console.log('[savefilesdl] 4. listo para enviar:', {
+    console.log('[savefilesdl] 4. enviando como documento MP4:', {
       fileName,
-      mimetype,
-      mb: (buffer.length / (1024 * 1024)).toFixed(2)
+      mb: (sizeReal / (1024 * 1024)).toFixed(2)
     })
-
-    if (mimetype.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(fileName)) {
-      await reaccionar(conn, m, '✖️')
-      return m.reply(
-        `⚠️ SaveFiles devolvió una imagen/miniatura (\`${fileName}\`), no el video.`
-      )
-    }
-
-    if (mimetype.startsWith('video/') || /\.(mp4|mkv|webm|mov|avi)$/i.test(fileName)) {
-      await conn.sendMessage(
-        m.chat,
-        {
-          video: buffer,
-          mimetype: mimetype.startsWith('video/') ? mimetype : 'video/mp4',
-          fileName,
-          caption: `❀ *SaveFiles* • \`${fileCode}\``
-        },
-        { quoted: m }
-      )
-      await reaccionar(conn, m, '✔️')
-      return
-    }
 
     await conn.sendMessage(
       m.chat,
       {
-        document: buffer,
-        mimetype,
+        document: { url: tmpPath },
+        mimetype: 'video/mp4',
         fileName,
         caption: `❀ *SaveFiles* • \`${fileCode}\``
       },
       { quoted: m }
     )
+
     await reaccionar(conn, m, '✔️')
   } catch (error) {
     console.error('Error en savefilesdl:', error)
@@ -343,6 +352,10 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     await m.reply(
       `> ✿︎ Ocurrió un error al descargar desde SaveFiles.\n> *[Detalle: ${error.message}]*`
     )
+  } finally {
+    if (tmpPath) {
+      fs.promises.unlink(tmpPath).catch(() => {})
+    }
   }
 }
 
