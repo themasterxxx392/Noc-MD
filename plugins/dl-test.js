@@ -41,39 +41,85 @@ function extraerParametros(args = [], textoCitado = '') {
   return { fileCode, q, hls }
 }
 
-function buscarUrlDescarga(payload, profundidad = 0) {
-  if (!payload || profundidad > 6) return null
+function esUrlMiniaturaOImagen(urlStr = '', clave = '') {
+  const u = String(urlStr).toLowerCase()
+  const k = String(clave).toLowerCase()
+  if (
+    k.includes('thumb') ||
+    k.includes('poster') ||
+    k.includes('splash') ||
+    k.includes('image') ||
+    k.includes('img') ||
+    k.includes('preview')
+  ) {
+    return true
+  }
+  return /_xt\.(jpe?g|png|webp)|\/thumb|\.(jpe?g|png|gif|webp)(\?|$)/i.test(u)
+}
+
+function recolectarCandidatosUrl(payload, claveActual = '', profundidad = 0, out = []) {
+  if (!payload || profundidad > 6) return out
 
   if (typeof payload === 'string') {
     const limpio = payload.trim()
-    if (/^https?:\/\//i.test(limpio)) return limpio
-    return null
+    if (/^https?:\/\//i.test(limpio)) {
+      out.push({ url: limpio, key: claveActual })
+    }
+    return out
   }
 
   if (Array.isArray(payload)) {
     for (const item of payload) {
-      const encontrada = buscarUrlDescarga(item, profundidad + 1)
-      if (encontrada) return encontrada
+      recolectarCandidatosUrl(item, claveActual, profundidad + 1, out)
     }
-    return null
+    return out
   }
 
   if (typeof payload === 'object') {
-    const clavesPrioritarias = ['direct_link', 'directLink', 'download_url', 'downloadUrl', 'url', 'link', 'file', 'result']
+    const clavesPrioritarias = [
+      'direct_link',
+      'directLink',
+      'download_url',
+      'downloadUrl',
+      'video_url',
+      'videoUrl',
+      'stream_url',
+      'streamUrl',
+      'url',
+      'link',
+      'file',
+      'result'
+    ]
+    const usadas = new Set()
+
     for (const clave of clavesPrioritarias) {
       if (clave in payload) {
-        const encontrada = buscarUrlDescarga(payload[clave], profundidad + 1)
-        if (encontrada) return encontrada
+        usadas.add(clave)
+        recolectarCandidatosUrl(payload[clave], clave, profundidad + 1, out)
       }
     }
 
-    for (const valor of Object.values(payload)) {
-      const encontrada = buscarUrlDescarga(valor, profundidad + 1)
-      if (encontrada) return encontrada
+    for (const [clave, valor] of Object.entries(payload)) {
+      if (!usadas.has(clave)) {
+        recolectarCandidatosUrl(valor, clave, profundidad + 1, out)
+      }
     }
   }
 
-  return null
+  return out
+}
+
+function buscarUrlVideo(payload) {
+  const candidatos = recolectarCandidatosUrl(payload)
+  const sinMiniatura = candidatos.filter(c => !esUrlMiniaturaOImagen(c.url, c.key))
+
+  const videoExplicito = sinMiniatura.find(c =>
+    /\.(mp4|mkv|webm|mov|avi|m3u8)(\?|$)/i.test(c.url) ||
+    /video|stream|download/i.test(c.key)
+  )
+  if (videoExplicito) return videoExplicito.url
+  if (sinMiniatura.length) return sinMiniatura[0].url
+  return candidatos[0]?.url || null
 }
 
 function obtenerNombreArchivo(resp, urlStr, fallbackCode) {
@@ -136,6 +182,8 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       data = rawText
     }
 
+    console.log('[savefilesdl] respuesta API:', JSON.stringify(data))
+
     if (!apiResp.ok || (typeof data === 'object' && data !== null && (data.status === 'error' || data.success === false))) {
       const detalle =
         (typeof data === 'object' && data !== null && (data.msg || data.message || data.error || data.result)) ||
@@ -143,7 +191,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       return m.reply(`⚠︎ No se pudo obtener el enlace directo de SaveFiles.\n> *[Detalle: ${detalle}]*`)
     }
 
-    const downloadUrl = buscarUrlDescarga(data)
+    const downloadUrl = buscarUrlVideo(data)
     if (!downloadUrl) {
       return m.reply('⚠︎ SaveFiles respondió pero no encontré una URL de descarga en la respuesta.')
     }
@@ -162,12 +210,18 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     const mimetype = fileResp.headers.get('content-type') || 'application/octet-stream'
     const fileName = obtenerNombreArchivo(fileResp, downloadUrl, fileCode)
 
-    if (mimetype.startsWith('video/')) {
+    if (mimetype.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(fileName)) {
+      return m.reply(
+        `⚠️ SaveFiles devolvió una imagen/miniatura (\`${fileName}\`), no el video. Revisa el log de \`[savefilesdl]\` en consola para ver los campos del JSON.`
+      )
+    }
+
+    if (mimetype.startsWith('video/') || /\.(mp4|mkv|webm|mov|avi)$/i.test(fileName)) {
       return conn.sendMessage(
         m.chat,
         {
           video: buffer,
-          mimetype,
+          mimetype: mimetype.startsWith('video/') ? mimetype : 'video/mp4',
           fileName,
           caption: `❀ *SaveFiles* • \`${fileCode}\``
         },
