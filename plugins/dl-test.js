@@ -2,8 +2,56 @@ const SAVEFILES_API_KEY = '16471lp3mxt25jmbgb0wo'
 const SAVEFILES_BASE_URL = 'https://savefiles.com/api/file/direct_link'
 const CALIDADES_VALIDAS = new Set(['n', 'h', 'l', 'o'])
 
-function extraerParametros(args = [], textoCitado = '') {
-  const tokens = [...(args || [])]
+async function reaccionar(conn, m, emoji) {
+  try {
+    if (!conn?.sendMessage || !m?.key) return
+    await conn.sendMessage(m.chat, {
+      react: {
+        text: emoji,
+        key: m.key
+      }
+    })
+  } catch {}
+}
+
+function extraerTextoDeMsg(msgObj) {
+  if (!msgObj || typeof msgObj !== 'object') return ''
+  const inner = msgObj?.msg || msgObj?.message || msgObj
+  return (
+    msgObj?.text ||
+    msgObj?.caption ||
+    inner?.text ||
+    inner?.caption ||
+    inner?.conversation ||
+    inner?.extendedTextMessage?.text ||
+    inner?.videoMessage?.caption ||
+    inner?.imageMessage?.caption ||
+    inner?.documentMessage?.caption ||
+    ''
+  )
+}
+
+function extraerTextoCitado(m) {
+  const directos = [
+    m?.quoted,
+    m?.msg?.contextInfo?.quotedMessage,
+    m?.message?.extendedTextMessage?.contextInfo?.quotedMessage
+  ]
+  for (const cand of directos) {
+    const txt = extraerTextoDeMsg(cand)
+    if (txt) return txt
+  }
+  return ''
+}
+
+function extraerParametros(args = [], textoActual = '', textoCitado = '') {
+  const tokens = []
+  if (Array.isArray(args) && args.length) {
+    tokens.push(...args)
+  } else if (textoActual) {
+    tokens.push(...textoActual.trim().split(/\s+/))
+  }
+
   if (!tokens.length && textoCitado) {
     tokens.push(...textoCitado.trim().split(/\s+/))
   }
@@ -147,12 +195,26 @@ function obtenerNombreArchivo(resp, urlStr, fallbackCode) {
   return `${fallbackCode}.mp4`
 }
 
+async function leerRespuestaEnBuffer(resp) {
+  if (resp.body && typeof resp.body[Symbol.asyncIterator] === 'function') {
+    const chunks = []
+    for await (const chunk of resp.body) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    }
+    return Buffer.concat(chunks)
+  }
+  const ab = await resp.arrayBuffer()
+  return Buffer.from(ab)
+}
+
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   try {
-    const textoCitado = m?.quoted?.text || m?.quoted?.caption || ''
-    const { fileCode, q, hls } = extraerParametros(args, textoCitado)
+    const textoActual = extraerTextoDeMsg(m)
+    const textoCitado = extraerTextoCitado(m)
+    const { fileCode, q, hls } = extraerParametros(args, textoActual, textoCitado)
 
     if (!fileCode) {
+      await reaccionar(conn, m, '✖️')
       return m.reply(
         `❖ Pasa el \`file_code\` o enlace de SaveFiles.\n` +
         `Ejemplo: *${usedPrefix}${command} fb5asfuj2snh*\n` +
@@ -161,8 +223,11 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     }
 
     if (q && !CALIDADES_VALIDAS.has(q)) {
+      await reaccionar(conn, m, '✖️')
       return m.reply('⚠️ Calidad `q` no válida. Usa `n`, `h`, `l` u `o`.')
     }
+
+    await reaccionar(conn, m, '🕒')
 
     const params = new URLSearchParams({
       key: SAVEFILES_API_KEY,
@@ -172,6 +237,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     if (hls) params.set('hls', hls)
 
     const apiUrl = `${SAVEFILES_BASE_URL}?${params.toString()}`
+    console.log('[savefilesdl] consultando:', fileCode)
     const apiResp = await fetch(apiUrl)
     const rawText = await apiResp.text()
 
@@ -185,6 +251,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     console.log('[savefilesdl] respuesta API:', JSON.stringify(data))
 
     if (!apiResp.ok || (typeof data === 'object' && data !== null && (data.status === 'error' || data.success === false))) {
+      await reaccionar(conn, m, '✖️')
       const detalle =
         (typeof data === 'object' && data !== null && (data.msg || data.message || data.error || data.result)) ||
         `HTTP ${apiResp.status}`
@@ -193,17 +260,20 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
     const downloadUrl = buscarUrlVideo(data)
     if (!downloadUrl) {
+      await reaccionar(conn, m, '✖️')
       return m.reply('⚠︎ SaveFiles respondió pero no encontré una URL de descarga en la respuesta.')
     }
 
+    console.log('[savefilesdl] descargando:', downloadUrl)
     const fileResp = await fetch(downloadUrl)
     if (!fileResp.ok) {
+      await reaccionar(conn, m, '✖️')
       return m.reply(`⚠︎ Error al descargar el archivo desde SaveFiles (HTTP ${fileResp.status}).`)
     }
 
-    const arrayBuffer = await fileResp.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
+    const buffer = await leerRespuestaEnBuffer(fileResp)
     if (!buffer.length) {
+      await reaccionar(conn, m, '✖️')
       return m.reply('⚠️ El archivo descargado llegó vacío.')
     }
 
@@ -211,13 +281,14 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     const fileName = obtenerNombreArchivo(fileResp, downloadUrl, fileCode)
 
     if (mimetype.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(fileName)) {
+      await reaccionar(conn, m, '✖️')
       return m.reply(
         `⚠️ SaveFiles devolvió una imagen/miniatura (\`${fileName}\`), no el video. Revisa el log de \`[savefilesdl]\` en consola para ver los campos del JSON.`
       )
     }
 
     if (mimetype.startsWith('video/') || /\.(mp4|mkv|webm|mov|avi)$/i.test(fileName)) {
-      return conn.sendMessage(
+      await conn.sendMessage(
         m.chat,
         {
           video: buffer,
@@ -227,9 +298,11 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
         },
         { quoted: m }
       )
+      await reaccionar(conn, m, '✔️')
+      return
     }
 
-    return conn.sendMessage(
+    await conn.sendMessage(
       m.chat,
       {
         document: buffer,
@@ -239,8 +312,10 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       },
       { quoted: m }
     )
+    await reaccionar(conn, m, '✔️')
   } catch (error) {
-    console.error('Error en savefilesdl:', error.message)
+    console.error('Error en savefilesdl:', error)
+    await reaccionar(conn, m, '✖️')
     await m.reply(
       `> ✿︎ Ocurrió un error al descargar desde SaveFiles.\n> *[Detalle: ${error.message}]*`
     )
@@ -251,4 +326,4 @@ handler.help = ['savefilesdl', 'sfdl']
 handler.tags = ['downloader']
 handler.command = ['savefilesdl', 'sfdl']
 
-export default handler
+export default handler 
