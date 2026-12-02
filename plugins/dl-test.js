@@ -11,7 +11,9 @@ async function reaccionar(conn, m, emoji) {
         key: m.key
       }
     })
-  } catch {}
+  } catch (e) {
+    console.log('[savefilesdl] no se pudo reaccionar:', e?.message || e)
+  }
 }
 
 function extraerTextoDeMsg(msgObj) {
@@ -198,8 +200,14 @@ function obtenerNombreArchivo(resp, urlStr, fallbackCode) {
 async function leerRespuestaEnBuffer(resp) {
   if (resp.body && typeof resp.body[Symbol.asyncIterator] === 'function') {
     const chunks = []
+    let total = 0
     for await (const chunk of resp.body) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      chunks.push(buf)
+      total += buf.length
+      if (total % (10 * 1024 * 1024) < buf.length) {
+        console.log(`[savefilesdl] descargados ${(total / (1024 * 1024)).toFixed(1)} MB...`)
+      }
     }
     return Buffer.concat(chunks)
   }
@@ -237,8 +245,8 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     if (hls) params.set('hls', hls)
 
     const apiUrl = `${SAVEFILES_BASE_URL}?${params.toString()}`
-    console.log('[savefilesdl] consultando:', fileCode)
-    const apiResp = await fetch(apiUrl)
+    console.log('[savefilesdl] 1. consultando API:', fileCode)
+    const apiResp = await fetch(apiUrl, { signal: AbortSignal.timeout(25000) })
     const rawText = await apiResp.text()
 
     let data = null
@@ -248,7 +256,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       data = rawText
     }
 
-    console.log('[savefilesdl] respuesta API:', JSON.stringify(data))
+    console.log('[savefilesdl] 2. respuesta API:', JSON.stringify(data))
 
     if (!apiResp.ok || (typeof data === 'object' && data !== null && (data.status === 'error' || data.success === false))) {
       await reaccionar(conn, m, '✖️')
@@ -259,13 +267,14 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     }
 
     const downloadUrl = buscarUrlVideo(data)
+    console.log('[savefilesdl] 3. downloadUrl:', downloadUrl)
     if (!downloadUrl) {
       await reaccionar(conn, m, '✖️')
       return m.reply('⚠︎ SaveFiles respondió pero no encontré una URL de descarga en la respuesta.')
     }
 
-    console.log('[savefilesdl] descargando:', downloadUrl)
-    const fileResp = await fetch(downloadUrl)
+    console.log('[savefilesdl] 4. descargando archivo...')
+    const fileResp = await fetch(downloadUrl, { signal: AbortSignal.timeout(120000) })
     if (!fileResp.ok) {
       await reaccionar(conn, m, '✖️')
       return m.reply(`⚠︎ Error al descargar el archivo desde SaveFiles (HTTP ${fileResp.status}).`)
@@ -279,6 +288,11 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
     const mimetype = fileResp.headers.get('content-type') || 'application/octet-stream'
     const fileName = obtenerNombreArchivo(fileResp, downloadUrl, fileCode)
+    console.log('[savefilesdl] 5. listo para enviar:', {
+      fileName,
+      mimetype,
+      mb: (buffer.length / (1024 * 1024)).toFixed(2)
+    })
 
     if (mimetype.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(fileName)) {
       await reaccionar(conn, m, '✖️')
@@ -326,4 +340,4 @@ handler.help = ['savefilesdl', 'sfdl']
 handler.tags = ['downloader']
 handler.command = ['savefilesdl', 'sfdl']
 
-export default handler 
+export default handler
