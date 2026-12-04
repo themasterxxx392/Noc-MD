@@ -9,7 +9,7 @@ let handler = async (m, { conn, usedPrefix, command }) => {
     let mime = q.mimetype || '';
     
     if (!mime || !mime.includes('webp')) {
-        return m.reply(`Responde a un sticker para convertirlo en imagen, Usa *${usedPrefix + command}*`);
+        return m.reply(`Responde a un sticker para convertirlo en imagen`);
     }
 
     try {
