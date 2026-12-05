@@ -1,5 +1,9 @@
 import fetch from "node-fetch";
 import * as cheerio from "cheerio";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { pipeline } from "stream/promises";
 
 const HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -7,6 +11,7 @@ const HEADERS = {
 };
 
 const TIMEOUT_MS = 20000;
+const DOWNLOAD_TIMEOUT_MS = 120000;
 const MAX_SIZE = 1024 * 1024 * 1024;
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 4;
@@ -14,17 +19,20 @@ const MAX_RETRIES = 4;
 const processedMessages = new Set();
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-function fetchWithTimeout(url, options = {}) {
+function fetchWithTimeout(url, options = {}, timeoutMs = TIMEOUT_MS) {
     const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    return fetch(url, { ...options, headers: { ...HEADERS, ...(options.headers || {}) }, signal: controller.signal })
-        .finally(() => clearTimeout(id));
+    const id = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, {
+        ...options,
+        headers: { ...HEADERS, ...(options.headers || {}) },
+        signal: controller.signal
+    }).finally(() => clearTimeout(id));
 }
 
-async function fetchWithRetry(url, options = {}) {
+async function fetchWithRetry(url, options = {}, timeoutMs = TIMEOUT_MS) {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         try {
-            const res = await fetchWithTimeout(url, options);
+            const res = await fetchWithTimeout(url, options, timeoutMs);
             if (!RETRY_STATUS.has(res.status) || attempt === MAX_RETRIES) return res;
 
             try { res.body?.destroy?.(); } catch (e) {}
@@ -39,6 +47,20 @@ async function fetchWithRetry(url, options = {}) {
     }
 }
 
+function buildMp4FileName(rawName, directUrl) {
+    const clean = String(rawName || '').trim().replace(/[\\/:*?"<>|]/g, '_');
+    if (clean) {
+        return clean.replace(/\.[a-z0-9]{1,8}$/i, '') + '.mp4';
+    }
+    try {
+        const fromUrl = decodeURIComponent(directUrl.split('?')[0].split('/').pop() || '').replace(/[\\/:*?"<>|]/g, '_');
+        if (fromUrl) {
+            return fromUrl.replace(/\.[a-z0-9]{1,8}$/i, '') + '.mp4';
+        }
+    } catch {}
+    return 'video_turvexa.mp4';
+}
+
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     const chatId = m.key?.remoteJid || m.chat;
     const msgId = m.key?.id;
@@ -50,6 +72,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     if (processedMessages.has(msgId)) return;
     processedMessages.add(msgId);
     setTimeout(() => processedMessages.delete(msgId), 60000);
+
+    let tmpPath = null;
 
     try {
         await m.react('🕒');
@@ -85,18 +109,12 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             directVideoUrl = `${urlObj.protocol}//${urlObj.host}${directVideoUrl}`;
         }
 
-        let originalName = 'video_turvexa.mp4';
         const titleAttr = $('video source').attr('title') || $('h1, h2').first().text().trim();
-        if (titleAttr && /\.mp4$/i.test(titleAttr)) {
-            originalName = titleAttr;
-        } else {
-            const urlNameMatch = directVideoUrl.split('?')[0].match(/([^/]+\.mp4)$/i);
-            if (urlNameMatch) originalName = urlNameMatch[1];
-        }
+        const originalName = buildMp4FileName(titleAttr, directVideoUrl);
 
         await conn.sendMessage(chatId, { text: '⚡ Descargando...' }, { quoted: m });
 
-        const videoRes = await fetchWithRetry(directVideoUrl);
+        const videoRes = await fetchWithRetry(directVideoUrl, {}, DOWNLOAD_TIMEOUT_MS);
 
         if (!videoRes.ok) {
             await m.react('✖️');
@@ -108,6 +126,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
         const contentType = videoRes.headers.get('content-type') || '';
         if (contentType.includes('text/html')) {
+            try { videoRes.body?.destroy?.(); } catch (e) {}
             await m.react('✖️');
             return conn.sendMessage(chatId, { text: '❌ El servidor devolvió una página en vez del video (el link puede haber expirado).' }, { quoted: m });
         }
@@ -119,21 +138,43 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return conn.sendMessage(chatId, { text: `❌ El video pesa ${(declaredSize / 1024 / 1024).toFixed(1)}MB, supera el límite de ${MAX_SIZE / 1024 / 1024}MB.` }, { quoted: m });
         }
 
-        const arrayBuffer = await videoRes.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
+        if (!videoRes.body) {
+            await m.react('✖️');
+            return conn.sendMessage(chatId, { text: '❌ No se pudo leer el flujo de descarga del video.' }, { quoted: m });
+        }
 
-        if (buffer.length < 5000) {
+        tmpPath = path.join(os.tmpdir(), `tvx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${originalName}`);
+
+        let recibido = 0;
+        await pipeline(
+            videoRes.body,
+            async function* (source) {
+                for await (const chunk of source) {
+                    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                    recibido += buf.length;
+                    if (recibido > MAX_SIZE) {
+                        throw new Error('MAX_SIZE');
+                    }
+                    yield buf;
+                }
+            },
+            fs.createWriteStream(tmpPath)
+        );
+
+        const realSize = fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : recibido;
+
+        if (realSize < 5000) {
             await m.react('✖️');
             return conn.sendMessage(chatId, { text: '❌ El archivo obtenido está vacío o es inválido (0 KB).' }, { quoted: m });
         }
 
-        if (buffer.length > MAX_SIZE) {
+        if (realSize > MAX_SIZE) {
             await m.react('✖️');
             return conn.sendMessage(chatId, { text: `❌ El video supera el límite de ${MAX_SIZE / 1024 / 1024}MB.` }, { quoted: m });
         }
 
         await conn.sendMessage(chatId, {
-            document: buffer,
+            document: { url: tmpPath },
             mimetype: 'video/mp4',
             fileName: originalName
         }, { quoted: m });
@@ -143,10 +184,17 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     } catch (err) {
         console.error(err);
         await m.react('✖️');
+        if (err.message === 'MAX_SIZE') {
+            return conn.sendMessage(chatId, { text: `❌ El video supera el límite de ${MAX_SIZE / 1024 / 1024}MB.` }, { quoted: m });
+        }
         if (err.name === 'AbortError') {
             return conn.sendMessage(chatId, { text: '❌ Tiempo de espera agotado al procesar el enlace.' }, { quoted: m });
         }
         return conn.sendMessage(chatId, { text: `❌ Ocurrió un error al procesar el enlace:\n${err.message}` }, { quoted: m });
+    } finally {
+        if (tmpPath) {
+            fs.promises.unlink(tmpPath).catch(() => {});
+        }
     }
 };
 
@@ -155,4 +203,4 @@ handler.command = ['turvexa'];
 handler.tags = ['downloader'];
 
 export default handler;
-          
+                 
