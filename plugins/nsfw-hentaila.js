@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
+import { db } from '../lib/postgres.js';
 
 const customTmpDir = path.join(process.cwd(), 'tmp');
 if (!fs.existsSync(customTmpDir)) {
@@ -453,7 +454,7 @@ async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     }
     if (!links.mp4upload) {
         const match = html.match(/https?:\/\/(?:www\.)?mp4upload\.com\/(?:embed-)?([a-zA-Z0-9]+)/i);
-        if (match) links.mp4upload = `https://www.mp4upload.com/embed-${match[2]}.html`;
+        if (match) links.mp4upload = `https://www.mp4upload.com/embed-${match[1]}.html`;
     }
     if (!links.mega) {
         const match = html.match(/https?:\/\/(?:www\.)?mega\.(?:nz|co\.nz)\/([^\s"'<>]+)/i);
@@ -622,11 +623,128 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
     }
 }
 
+const SESIONES = (globalThis.__hlaSesiones = globalThis.__hlaSesiones || new Map());
+const SESION_TTL_MS = 10 * 60 * 1000;
+const MAX_SESIONES = 200;
+const MARCA_BUSQUEDA = 'Responde a este mensaje con el número de la serie.';
+const MARCA_SERIE = 'Responde a este mensaje con el número del capítulo.';
+
+function limpiarSesiones() {
+    const ahora = Date.now();
+    for (const [id, s] of SESIONES) {
+        if (s.expira < ahora) SESIONES.delete(id);
+    }
+    while (SESIONES.size > MAX_SESIONES) {
+        SESIONES.delete(SESIONES.keys().next().value);
+    }
+}
+
+function guardarSesion(mensaje, datos) {
+    const id = mensaje?.key?.id;
+    if (!id) return;
+    limpiarSesiones();
+    SESIONES.set(id, { ...datos, expira: Date.now() + SESION_TTL_MS });
+}
+
+function buscarSesion(m) {
+    const q = m.quoted;
+    if (!q) return null;
+    limpiarSesiones();
+
+    const citadoId = q.id || q.key?.id || m.message?.extendedTextMessage?.contextInfo?.stanzaId;
+    const directa = citadoId ? SESIONES.get(citadoId) : null;
+    if (directa) return directa;
+
+    const texto = [q.text, q.caption, q.msg?.caption, q.message?.imageMessage?.caption]
+        .find(t => typeof t === 'string' && t) || '';
+    const tipo = texto.includes(MARCA_SERIE) ? 'serie' : texto.includes(MARCA_BUSQUEDA) ? 'busqueda' : null;
+    if (!tipo) return null;
+
+    return [...SESIONES.values()].reverse()
+        .find(s => s.tipo === tipo && s.chat === m.chat && s.usuario === m.sender) || null;
+}
+
+async function nsfwPermitido(m) {
+    if (!m.isGroup) return true;
+    try {
+        const res = await db.query('SELECT nsfw FROM group_settings WHERE group_id = $1', [m.chat]);
+        return !!res.rows?.[0]?.nsfw;
+    } catch {
+        return false;
+    }
+}
+
+async function mostrarSerie(m, conn, url) {
+    await m.react('🕒');
+    const details = await getSeriesDetails(url);
+
+    if (!details || !details.episodes.length) {
+        await m.react('✖️');
+        return m.reply('❌ No se pudieron obtener los capítulos de esta serie.');
+    }
+
+    const nums = details.episodes.map(e => e.num);
+    const lista = nums.length <= 40 ? nums.join(', ') : `${nums[0]} - ${nums[nums.length - 1]}`;
+
+    let txt = `[🔞] Titulo: *${details.title}*\n`;
+    txt += `Géneros: _${details.genres}_\n`;
+    txt += `Nota: _${details.synopsis}_\n\n`;
+    txt += `> ❑ *Capítulos: ${nums.length}* (${lista})\n\n`;
+    txt += `> _${MARCA_SERIE}_`;
+
+    let enviado;
+    try {
+        enviado = details.poster
+            ? await conn.sendMessage(m.chat, { image: { url: details.poster }, caption: txt }, { quoted: m })
+            : await conn.sendMessage(m.chat, { text: txt }, { quoted: m });
+    } catch {
+        enviado = await conn.sendMessage(m.chat, { text: txt }, { quoted: m });
+    }
+
+    guardarSesion(enviado, { tipo: 'serie', chat: m.chat, usuario: m.sender, episodios: details.episodes });
+    await m.react('✔️');
+}
+
 let handler = async (m, { conn, text, usedPrefix, command }) => {
-        if (!text) {
-        return m.reply(`🔥 *Ingresa el nombre a buscar.*`);
+    const cmd = String(command || '').toLowerCase();
+    const esComando = cmd === 'hla' || cmd === 'hentaila';
+    const prefijo = usedPrefix || '.';
+    const avisoNsfw = `🔞 Los comandos NSFW están desactivados en este grupo.\nUn admin puede activarlos con *${prefijo}nsfw on*`;
+
+    if (!esComando) {
+        const numero = (m.originalText || '').trim();
+        if (!/^\d{1,4}$/.test(numero)) return;
+
+        const sesion = buscarSesion(m);
+        if (!sesion || sesion.usuario !== m.sender) return;
+
+        if (!(await nsfwPermitido(m))) return m.reply(avisoNsfw);
+
+        const n = Number(numero);
+
+        if (sesion.tipo === 'busqueda') {
+            const elegido = sesion.resultados[n - 1];
+            if (!elegido) {
+                return m.reply(`⚠️ Elige un número entre *1* y *${sesion.resultados.length}*.`);
+            }
+            return mostrarSerie(m, conn, elegido.url);
         }
-    
+
+        const episodio = sesion.episodios.find(e => e.num === n);
+        if (!episodio) {
+            const primero = sesion.episodios[0].num;
+            const ultimo = sesion.episodios[sesion.episodios.length - 1].num;
+            return m.reply(`⚠️ Ese capítulo no existe. Elige uno del *${primero}* al *${ultimo}*.`);
+        }
+        return processDownload(m, conn, episodio.url, episodio.num);
+    }
+
+    if (!text) {
+        return m.reply(`🔥 *Ingresa el nombre a buscar.*`);
+    }
+
+    if (!(await nsfwPermitido(m))) return m.reply(avisoNsfw);
+
     const input = text.trim();
 
     if (/hentaila\.com\/(?:media\/[^\/]+\/\d+|ver\/)/i.test(input)) {
@@ -634,58 +752,36 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     }
 
     if (/hentaila\.com\/media\/[^\/]+$/i.test(input)) {
-        await m.react('🕒');
-        const details = await getSeriesDetails(input);
-
-        if (!details || !details.episodes.length) {
-            await m.react('✖️');
-            return m.reply('❌ No se pudieron obtener los capítulos de esta serie.');
-        }
-
-                        let txt = `[🔞] Titulo: *${details.title}*\n`;
-        txt += `Géneros: _${details.genres}_\n`;
-        txt += `Nota: _${details.synopsis}_\n\n`;
-
-        details.episodes.forEach((ep) => {
-            txt += `> ❑ *Capitulo ${ep.num} ›*\n${ep.url}\n\n`;
-        });
-        
-        txt += `> _Usa \`${usedPrefix + command} <link_capitulo>\` para descargar._`;
-        
-
-        await m.react('✔️');
-        
-        if (details.poster) {
-            return conn.sendMessage(m.chat, { image: { url: details.poster }, caption: txt }, { quoted: m });
-        }
-        return conn.reply(m.chat, txt, m);
+        return mostrarSerie(m, conn, input);
     }
 
-    const queryText = input;
-    if (queryText.length < 3) {
+    if (input.length < 3) {
         return m.reply('⚠️ Por favor, ingresa al menos *3 caracteres* para realizar la búsqueda.');
     }
 
     await m.react('🕒');
-    const results = await searchHentaiLA(queryText);
+    const resultados = (await searchHentaiLA(input)).slice(0, 10);
 
-    if (!results || results.length === 0) {
+    if (!resultados.length) {
         await m.react('✖️');
         return m.reply('❌ No se encontraron resultados para tu búsqueda.');
     }
 
-    let txt = `🔞 *HENTAILA - BÚSQUEDA: ${queryText.toUpperCase()}*\n\n`;
-    results.slice(0, 10).forEach((item, index) => {
-        txt += `*${index + 1})* ${item.title}\n> ❑ \`${item.url}\`\n\n`;
+    let txt = `🔞 *HENTAILA - BÚSQUEDA: ${input.toUpperCase()}*\n\n`;
+    resultados.forEach((item, index) => {
+        txt += `*${index + 1})* ${item.title}\n`;
     });
-    txt += `> _Usa \`${usedPrefix + command} <link_serie>\` para ver sus capítulos._`;
+    txt += `\n> _${MARCA_BUSQUEDA}_`;
 
+    const enviado = await conn.sendMessage(m.chat, { text: txt }, { quoted: m });
+    guardarSesion(enviado, { tipo: 'busqueda', chat: m.chat, usuario: m.sender, resultados });
     await m.react('✔️');
-    return conn.reply(m.chat, txt, m);
 };
 
 handler.command = ['hentaila', 'hla'];
-handler.tags = ['nsfw'];
+handler.customPrefix = /^\d{1,4}$/;
+handler.tags = ['downloader'];
 handler.help = ['hentaila'];
+handler.exp = 0;
 
 export default handler;
