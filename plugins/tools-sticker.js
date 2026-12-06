@@ -1,5 +1,5 @@
 import { sticker } from '../lib/sticker.js';
-import config from '../config.js';
+import '../config.js';
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     try {
@@ -19,8 +19,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return m.reply(`[ ❌ ] No pude descargar el archivo multimedia. Inténtalo de nuevo.`);
         }
 
-        const packname = config?.packname ?? '𝑹𝒆𝒎 𝑩𝒐𝒕';
-        const author = config?.author ?? 'Owner: 𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•';
+        const packname = global.packname ?? global.info?.packname ?? '𝑹𝒆𝒎 𝑩𝒐𝒕';
+        const author = global.author ?? global.info?.author ?? 'Owner: 𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•';
 
         let stiker = await sticker(img, false, packname, author);
 
