@@ -406,7 +406,7 @@ function formatFileName(pageUrl, $, episodeNum) {
     }
 
     return `${epNumber} ${animeName}.mp4`;
-                }
+             }
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
@@ -569,7 +569,8 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
             return m.reply('❌ No se pudo descargar este episodio de ninguno de los servidores disponibles.');
         }
 
-        const { downloadUrl, fileName, referer, buffer: directBuffer, knownSize: megaSize, server } = resolved;
+        const { downloadUrl, fileName, referer, buffer: directBuffer, knownSize: megaSize } = resolved;
+        const displayName = fileName.replace(/\.mp4$/i, '');
 
         let buffer = directBuffer;
         let knownSize = megaSize || null;
@@ -595,7 +596,7 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
                 }
             } catch (headErr) {}
 
-            await conn.reply(m.chat, `🔞 Descargando desde *${server || 'Servidor'}*: \`${fileName}\`${contentLength ? ` (*${formatMB(contentLength)} MB*)` : ''}`, m);
+            await conn.reply(m.chat, `🔞 Descargando: \`${displayName}\`${contentLength ? ` (*${formatMB(contentLength)} MB*)` : ''}`, m);
 
             if (acceptRanges && contentLength > 1024 * 1024) {
                 buffer = await segmentedDownload(downloadUrl, { 'User-Agent': UA, 'Referer': referer }, contentLength, CONCURRENCY);
@@ -613,7 +614,7 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
                 buffer = Buffer.from(fileResponse.data);
             }
         } else if (buffer) {
-            await conn.reply(m.chat, `🔞 Descargando desde *${server || 'Servidor'}*: \`${fileName}\``, m);
+            await conn.reply(m.chat, `🔞 Descargando: \`${displayName}\``, m);
         }
 
         if (!buffer || buffer.length < 100000) {
