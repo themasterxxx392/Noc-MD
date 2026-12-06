@@ -1,94 +1,36 @@
-import { downloadContentFromMessage } from '@whiskeysockets/baileys';
-import fs from 'fs';
-import path from 'path';
-import { pipeline } from 'stream/promises';
+let handler = async (m, { conn }) => {
+  if (!m.quoted) return m.reply('Responde a un mensaje ViewOnce.');
 
-const tmpDir = path.join(process.cwd(), 'tmp');
-fs.mkdirSync(tmpDir, { recursive: true });
+  const q = m.quoted;
+  const info = {
+    quotedKeys: Object.keys(q),
+    msgKeys: Object.keys(q.msg || {}),
+    messageKeys: Object.keys(q.message || {}),
+    mediaMessageKeys: Object.keys(q.mediaMessage || {}),
+    hasDownloadFn: typeof q.download === 'function',
+    hasLoadMsgFn: typeof conn?.loadMessage === 'function',
+    hasStore: Boolean(conn?.store)
+  };
 
-function extraerMedia(fuente) {
-  if (!fuente || typeof fuente !== 'object') return null;
-  const m =
-    fuente?.viewOnceMessageV2Extension?.message ||
-    fuente?.viewOnceMessageV2?.message ||
-    fuente?.viewOnceMessage?.message ||
-    fuente?.ephemeralMessage?.message ||
-    fuente;
+  const str = JSON.stringify({ q, msg: q.msg, message: q.message }, (k, v) => {
+    if (k === 'contextInfo' || k === 'jpegThumbnail') return '[...]';
+    if (Buffer.isBuffer(v)) return `<Buffer ${v.length}>`;
+    return v;
+  }, 2);
 
-  for (const [key, tipo, ext] of [
-    ['imageMessage', 'image', 'jpg'],
-    ['videoMessage', 'video', 'mp4'],
-    ['ptvMessage', 'video', 'mp4'],
-    ['audioMessage', 'audio', 'ogg']
-  ]) {
-    const data = m?.[key];
-    if (data && (data.url || data.directPath)) {
-      return { media: data, tipo, ext };
-    }
-  }
-  return null;
-}
+  const urls = [...str.matchAll(/"(url|directPath|mediaKey|mimetype)"\s*:\s*("[^"]*"|true|false)/g)]
+    .map(x => `${x[1]}: ${x[2]}`);
 
-async function buscarMediaEnQuoted(quoted, conn, chat) {
-  const candidatos = [
-    quoted?.fakeObj?.message,
-    quoted?.vM?.message,
-    quoted?.msg,
-    quoted?.message,
-    quoted?.mediaMessage,
-    quoted
-  ];
+  let out = `❖ *Debug ViewOnce*\n\n`;
+  out += `• *quoted:* ${info.quotedKeys.join(', ') || 'ninguna'}\n`;
+  out += `• *msg:* ${info.msgKeys.join(', ') || 'ninguna'}\n`;
+  out += `• *message:* ${info.messageKeys.join(', ') || 'ninguna'}\n`;
+  out += `• *mediaMessage:* ${info.mediaMessageKeys.join(', ') || 'ninguna'}\n`;
+  out += `• *q.download:* ${info.hasDownloadFn} | *loadMessage:* ${info.hasLoadMsgFn} | *store:* ${info.hasStore}\n\n`;
+  out += `• *Campos clave hallados:*\n${urls.length ? urls.slice(0, 15).join('\n') : 'ninguno'}`;
 
-  for (const c of candidatos) {
-    const found = extraerMedia(c);
-    if (found) return found;
-  }
-
-  const id = quoted?.id || quoted?.key?.id;
-  if (id && typeof conn?.loadMessage === 'function') {
-    const loaded = await conn.loadMessage(chat, id).catch(() => null);
-    const found = extraerMedia(loaded?.message);
-    if (found) return found;
-  }
-
-  return null;
-}
-
-let handler = async (m, { conn, usedPrefix }) => {
-  if (!m.quoted) return conn.reply(m.chat, '❖ Responde a un mensaje ViewOnce.', m);
-
-  const tmpPath = path.join(tmpDir, `vo_${Date.now()}.bin`);
-  let finalPath = null;
-
-  try {
-    await m.react('🕒');
-    const found = await buscarMediaEnQuoted(m.quoted, conn, m.chat);
-    if (!found) {
-      await m.react('✖️');
-      return conn.reply(m.chat, '❏ El mensaje no trae datos de descarga válidos.', m);
-    }
-
-    finalPath = `${tmpPath}.${found.ext}`;
-    const stream = await downloadContentFromMessage(found.media, found.tipo);
-    await pipeline(stream, fs.createWriteStream(finalPath));
-
-    const payload = found.tipo === 'video'
-      ? { video: { url: finalPath }, caption: found.media.caption || '', mimetype: found.media.mimetype || 'video/mp4' }
-      : found.tipo === 'image'
-        ? { image: { url: finalPath }, caption: found.media.caption || '' }
-        : { audio: { url: finalPath }, mimetype: found.media.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(found.media.ptt) };
-
-    await conn.sendMessage(m.chat, payload, { quoted: m });
-    await m.react('✔️');
-  } catch (e) {
-    await m.react('✖️');
-    conn.reply(m.chat, `⚠︎ Error al ver el mensaje.\n> Usa *${usedPrefix}report* para informarlo.\n\n${e.message}`, m);
-  } finally {
-    for (const p of [tmpPath, finalPath].filter(Boolean)) {
-      fs.promises.unlink(p).catch(() => {});
-    }
-  }
+  return conn.sendMessage(m.chat, { text: out }, { quoted: m });
 };
 
-handler.command = ['ver', 'viewonce', 'readvo', 'readviewonce'];
+handler.command = ['debugvo'];
 export default handler;
