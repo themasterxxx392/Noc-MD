@@ -55,6 +55,32 @@ function unpackJS(packed) {
     }
 }
 
+function extractDirectVideoUrl(sourceText, baseUrl) {
+    if (!sourceText) return null;
+
+    const candidates = [
+        sourceText.match(/src:\s*["'](https?:\/\/[^"'\s]+\.mp4[^"'\s]*)["']/i)?.[1],
+        sourceText.match(/file:\s*["'](https?:\/\/[^"'\s]+\.mp4[^"'\s]*)["']/i)?.[1],
+        sourceText.match(/(https?:\/\/[a-z0-9.-]*mp4upload\.com[^\s"'<>]*\.mp4[^\s"'<>]*)/i)?.[1],
+        sourceText.match(/(https?:\/\/[^\s"'<>]+\.mp4(?:\?[^\s"'<>]*)?)/i)?.[1]
+    ].filter(Boolean);
+
+    for (let raw of candidates) {
+        raw = raw.replace(/&amp;/g, '&').trim();
+        try {
+            const parsed = new URL(raw, baseUrl);
+            if (!/^https?:$/i.test(parsed.protocol)) continue;
+            if (!parsed.hostname || !parsed.hostname.includes('.')) continue;
+            if (!/mp4upload\.com$/i.test(parsed.hostname)) continue;
+            return parsed.toString();
+        } catch {
+            continue;
+        }
+    }
+
+    return null;
+}
+
 async function segmentedDownload(url, baseHeaders, totalSize, concurrency = CONCURRENCY) {
     const chunkSize = Math.ceil(totalSize / concurrency);
     const tasks = [];
@@ -201,10 +227,7 @@ async function getMp4UploadDirectLink(mp4Url) {
         const { data: html } = await axios.get(embedUrl, { headers, timeout: 15000 });
         const unpacked = unpackJS(html);
 
-        const videoMatch = unpacked.match(/src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) || 
-                           unpacked.match(/(https?:\/\/[^"']+\.mp4)/i);
-
-        return videoMatch ? (videoMatch.groups?.url || videoMatch[1]) : null;
+        return extractDirectVideoUrl(unpacked, embedUrl) || extractDirectVideoUrl(html, embedUrl);
     } catch (e) {
         return null;
     }
@@ -383,7 +406,7 @@ function formatFileName(pageUrl, $, episodeNum) {
     }
 
     return `${epNumber} ${animeName}.mp4`;
-    }
+                }
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
@@ -443,7 +466,7 @@ function formatFileName(pageUrl, $, episodeNum) {
         if (href.includes('.mp4') && !links.directMp4) links.directMp4 = href;
     });
 
-if (!links.mediafire) {
+    if (!links.mediafire) {
         const match = html.match(/https?:\/\/(?:www\.)?mediafire\.com\/[^\s"'<>]+/i) ||
                       html.match(/https?:\/\/hentaila\.com\/(?:download|option)\/[^\s"'<>]*/i);
         if (match) links.mediafire = match[0];
@@ -784,4 +807,4 @@ handler.tags = ['downloader'];
 handler.help = ['hentaila'];
 handler.exp = 0;
 
-export default handler;                          
+export default handler;
