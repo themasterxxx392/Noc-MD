@@ -32,7 +32,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
     } catch (err) {
         console.error("❌ Error en el comando sticker:", err);
-        await m.reply(`[ ❌ ] Hubo un error al crear el sticker, Intenta con otra imagen o video más corto.`);
+        await m.reply(`[ ❌ ] Hubo un error al crear el sticker, w. Intenta con otra imagen o video más corto.`);
     }
 };
 
