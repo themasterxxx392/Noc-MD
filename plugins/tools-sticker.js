@@ -1,10 +1,11 @@
 import { sticker } from '../lib/sticker.js';
+import config from '../config.js';
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     try {
         let q = m.quoted ? m.quoted : m;
         let mime = (q.msg || q).mimetype || q.mediaType || '';
-        
+
         if (!mime) {
             return m.reply(`Responde a una imagen o video corto para convertirlo en sticker*`);
         }
@@ -18,8 +19,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return m.reply(`[ ❌ ] No pude descargar el archivo multimedia. Inténtalo de nuevo.`);
         }
 
-        let stiker = await sticker(img, false, "Rem Bot", "𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•");
-        
+        const packname = config?.packname ?? '𝑹𝒆𝒎 𝑩𝒐𝒕';
+        const author = config?.author ?? 'Owner: 𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•';
+
+        let stiker = await sticker(img, false, packname, author);
+
         if (stiker) {
             await conn.sendMessage(m.chat, { sticker: stiker }, { quoted: m });
         } else {
@@ -28,12 +32,12 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
     } catch (err) {
         console.error("❌ Error en el comando sticker:", err);
-        await m.reply(`[ ❌ ] Hubo un error al crear el sticker, w. Intenta con otra imagen o video más corto.`);
+        await m.reply(`[ ❌ ] Hubo un error al crear el sticker, Intenta con otra imagen o video más corto.`);
     }
 };
 
 handler.help = ['s'];
 handler.tags = ['tools'];
-handler.command = ['s', 'sticker']
+handler.command = ['s', 'sticker'];
 
 export default handler;
