@@ -334,7 +334,7 @@ async function getSeriesDetails(seriesUrl) {
         let synopsis = $('.sinopsis, .synopsis, .description, .story, #synopsis').text().trim() ||
                        $('meta[property="og:description"]').attr('content') || 
                        $('meta[name="description"]').attr('content') || 
-                       'Sin sinopsis disponible.';
+                       'Sin descripcion disponible.';
 
         synopsis = synopsis.replace(/^ver\s+/i, '').replace(/\s+/g, ' ').trim();
 
@@ -712,7 +712,7 @@ async function mostrarSerie(m, conn, url) {
 
     let txt = `[🔞] Titulo: *${details.title}*\n`;
     txt += `Géneros: _${details.genres}_\n`;
-    txt += `Nota: _${details.synopsis}_\n\n`;
+    txt += `Descripcion: _${details.synopsis}_\n\n`;
     txt += `> ❑ *Capítulos: ${nums.length}* (${lista})\n\n`;
     txt += `> _${MARCA_SERIE}_`;
 
