@@ -29,13 +29,13 @@ globalThis.info = {
     img4: leerImagen('./media/Menu2.jpg'),
     yt: "",
     tiktok: "",
-    md: "https://github.com/themasterxxx392/YukiB",
+    md: "",
     fb: "",
     ig: "",
-    nn: "", //Grupo ofc1
-    nn2: "", //Grupo ofc2
-    nn3: "", //Colab
-    nn4: "", //Enlace Bot
+    nn: "",
+    nn2: "",
+    nn3: "",
+    nn4: "",
     nn5: "",
     nn6: "",
     nna: "",
@@ -49,4 +49,3 @@ watchFile(file, async () => {
   console.log(chalk.redBright("Update 'config.js'"))
   import(`${file}?update=${Date.now()}`)
 })
-    
