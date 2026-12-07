@@ -3,11 +3,8 @@ import { downloadContentFromMessage } from '@whiskeysockets/baileys'
 const PIXELDRAIN_API_KEY = 'b9519bf5-368c-40f4-bd1b-3ed4ced3350a'
 
 const TIPOS_MEDIA = {
-  imageMessage: { tipo: 'image', ext: 'jpg' },
   videoMessage: { tipo: 'video', ext: 'mp4' },
-  audioMessage: { tipo: 'audio', ext: 'mp3' },
   documentMessage: { tipo: 'document', ext: 'bin' },
-  stickerMessage: { tipo: 'sticker', ext: 'webp' }
 }
 
 async function reaccionar(conn, m, emoji) {
@@ -55,7 +52,7 @@ const handler = async (m, { conn, usedPrefix, command }) => {
     const media = extraerMedia(m)
     if (!media) {
       await reaccionar(conn, m, '✖️')
-      return m.reply(`❖ Responde a un archivo, imagen, video, audio o documento con *${usedPrefix}${command}*.`)
+      return m.reply(`✿ Responde a un video o documento con *${usedPrefix}${command}*.`)
     }
 
     await reaccionar(conn, m, '🕒')
@@ -104,8 +101,8 @@ const handler = async (m, { conn, usedPrefix, command }) => {
   }
 }
 
-handler.help = ['pixeldrain', 'pd']
+handler.help = ['up']
 handler.tags = ['tools']
-handler.command = ['pixeldrain', 'pd']
+handler.command = ['up']
 
 export default handler
