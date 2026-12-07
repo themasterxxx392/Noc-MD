@@ -52,7 +52,7 @@ const handler = async (m, { conn, usedPrefix, command }) => {
     const media = extraerMedia(m)
     if (!media) {
       await reaccionar(conn, m, '✖️')
-      return m.reply(`✿ Responde a un video o documento con *${usedPrefix}${command}*.`)
+      return m.reply(`✿ Responde a un video o documento`)
     }
 
     await reaccionar(conn, m, '🕒')
