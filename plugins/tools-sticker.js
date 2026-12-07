@@ -37,9 +37,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     }
 
     const packname = global.packname ?? global.info?.packname ?? '𝑹𝒆𝒎 𝑩𝒐𝒕';
-    const baseAuthor = global.author ?? global.info?.author ?? 'Owner: 𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•';
     const fechaHora = obtenerFechaHora();
-    const author = `${baseAuthor}\n${fechaHora}`;
+    const author = `${fechaHora}\nᴘᴏᴡᴇʀᴇᴅ ʙʏ • 𝑷𝒍𝒂𝒕𝒂𝒏𝒊𝒕𝒐 ᩥ᪵⃞🍌｡•`;
 
     let stiker = await sticker(img, false, packname, author);
 
@@ -51,7 +50,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
   } catch (err) {
     console.error("❌ Error en el comando sticker:", err);
-    await m.reply(`[ ❌ ] Hubo un error al crear el sticker, w. Intenta con otra imagen o video más corto.`);
+    await m.reply(`[ ❌ ] Hubo un error al crear el sticker, Intenta con otra imagen o video más corto.`);
   }
 };
 
