@@ -82,13 +82,11 @@ const handler = async (m, { conn, usedPrefix, command }) => {
     }
 
     const enlace = `https://pixeldrain.com/u/${data.id}`
-    const directo = `https://pixeldrain.com/api/file/${data.id}`
 
     const texto =
       `❀ *Subido a Pixeldrain*\n\n` +
       `❏ Archivo » \`${media.nombre}\`\n` +
       `♡ Enlace » ${enlace}\n` +
-      `❖ Descarga » ${directo}`
 
     await conn.sendMessage(m.chat, { text: texto }, { quoted: m })
     await reaccionar(conn, m, '✔️')
