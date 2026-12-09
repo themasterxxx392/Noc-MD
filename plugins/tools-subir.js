@@ -5,7 +5,7 @@ import '../config.js';
 const API_URL = 'https://api.evogb.org/tools/upload';
 const API_KEY = global.evogbKey ?? global.apiKey ?? 'evogb-7BKa57hD';
 const SERVER = 'evogb';
-const MAX_SUBIDA_BYTES = 25 * 1024 * 1024; // Ajusta si evogb admite más o menos
+const MAX_SUBIDA_BYTES = 25 * 1024 * 1024;
 const tmpDir = path.join(process.cwd(), 'tmp');
 fs.mkdirSync(tmpDir, { recursive: true });
 
@@ -87,6 +87,7 @@ let handler = async (m, { conn, usedPrefix, command }) => {
     const fileName = nombreOriginal || `archivo_${Date.now()}.${ext}`;
 
     const params = new URLSearchParams({
+      key: API_KEY,
       server: SERVER,
       method: 'local',
       author,
