@@ -4,6 +4,8 @@ import '../config.js';
 
 const API_URL = 'https://api.evogb.org/tools/upload';
 const API_KEY = global.evogbKey ?? global.apiKey ?? 'evogb-7BKa57hD';
+const SERVER = 'evogb';
+const MAX_SUBIDA_BYTES = 25 * 1024 * 1024; // Ajusta si evogb admite más o menos
 const tmpDir = path.join(process.cwd(), 'tmp');
 fs.mkdirSync(tmpDir, { recursive: true });
 
@@ -36,7 +38,7 @@ function extraerLink(data) {
   );
 }
 
-let handler = async (m, { conn, text, usedPrefix, command }) => {
+let handler = async (m, { conn, usedPrefix, command }) => {
   const q = m.quoted ? m.quoted : m;
   const mime = (q.msg || q).mimetype || q.mediaType || '';
   const tieneMedia = Boolean(mime) || typeof q.download === 'function';
@@ -44,7 +46,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
   if (!m.quoted && !mime) {
     return conn.reply(
       m.chat,
-      `❖ Responde a una imagen, video, audio, sticker o documento con *${usedPrefix + command}* para subirlo.\n\n> ✿ Opcional: *${usedPrefix + command} servidor* (ej. *evogb*, *catbox*, *gofile*)`,
+      `❖ Responde a una imagen, video, audio, sticker o documento con *${usedPrefix + command}* para subirlo a *${SERVER}*.`,
       m
     );
   }
@@ -53,9 +55,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     return conn.reply(m.chat, '❏ Ese mensaje no contiene un archivo descargable.', m);
   }
 
-  const server = (text || '').trim().split(/\s+/)[0]?.toLowerCase() || 'evogb';
   const author = global.author ?? global.info?.author ?? 'Platano67';
   const tmpFile = path.join(tmpDir, `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const nombreOriginal = (q.msg || q).fileName || '';
+  const ext = detectarExtension(mime, nombreOriginal);
+  const finalPath = `${tmpFile}.${ext}`;
 
   try {
     await m.react('🕒');
@@ -66,16 +70,24 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       return conn.reply(m.chat, '❏ No pude descargar el archivo citado.', m);
     }
 
-    const nombreOriginal = (q.msg || q).fileName || '';
-    const ext = detectarExtension(mime, nombreOriginal);
-    const fileName = nombreOriginal || `archivo_${Date.now()}.${ext}`;
-    const finalPath = `${tmpFile}.${ext}`;
-
     await fs.promises.writeFile(finalPath, buffer);
+    const stats = await fs.promises.stat(finalPath);
+
+    if (stats.size > MAX_SUBIDA_BYTES) {
+      await m.react('✖️');
+      const mb = (stats.size / (1024 * 1024)).toFixed(2);
+      return conn.reply(
+        m.chat,
+        `❏ El archivo pesa *${mb} MB* y excede el límite permitido para subir a *${SERVER}* (413 Payload Too Large).`,
+        m
+      );
+    }
+
     const bytes = await fs.promises.readFile(finalPath);
+    const fileName = nombreOriginal || `archivo_${Date.now()}.${ext}`;
 
     const params = new URLSearchParams({
-      server,
+      server: SERVER,
       method: 'local',
       author,
       expireValue: '0',
@@ -95,11 +107,15 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     });
 
     const rawText = await res.text();
+    if (res.status === 413) {
+      throw new Error(`El servidor rechazó el archivo por peso excesivo (413 Payload Too Large).`);
+    }
+
     let json;
     try {
       json = JSON.parse(rawText);
     } catch {
-      throw new Error(`Respuesta no JSON (${res.status}): ${rawText.slice(0, 180)}`);
+      throw new Error(`Respuesta no JSON (${res.status}): ${rawText.slice(0, 140)}`);
     }
 
     if (!res.ok || json?.status === false) {
@@ -108,14 +124,14 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
     const link = extraerLink(json);
     if (!link) {
-      throw new Error(`No vino enlace en la respuesta: ${JSON.stringify(json).slice(0, 180)}`);
+      throw new Error(`No vino enlace en la respuesta: ${JSON.stringify(json).slice(0, 140)}`);
     }
 
     await m.react('✔️');
-    const pesoMB = (bytes.length / (1024 * 1024)).toFixed(2);
+    const pesoMB = (stats.size / (1024 * 1024)).toFixed(2);
     return conn.reply(
       m.chat,
-      `❖ *Archivo subido*\n\n• *Servidor:* ${server}\n• *Peso:* ${pesoMB} MB\n• *Enlace:* ${link}`,
+      `❖ *Archivo subido*\n\n• *Servidor:* ${SERVER}\n• *Peso:* ${pesoMB} MB\n• *Enlace:* ${link}`,
       m
     );
   } catch (e) {
@@ -127,8 +143,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       m
     );
   } finally {
-    fs.promises.unlink(tmpFile).catch(() => {});
-    fs.promises.unlink(`${tmpFile}.${detectarExtension(mime, (q.msg || q).fileName || '')}`).catch(() => {});
+    fs.promises.unlink(finalPath).catch(() => {});
   }
 };
 
