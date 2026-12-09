@@ -203,20 +203,15 @@ async function convertirAudio(buffer) {
   }
 }
 
-async function tieneAudio(buffer) {
-  const archivo = temporal('bin')
-  fs.writeFileSync(archivo, buffer)
-  try {
-    return /Audio:/.test(await infoFfmpeg(archivo))
-  } finally {
-    limpiar(archivo)
-  }
-}
-
-async function codificarWebp(args, salida) {
+async function codificarWebp(args, salida, estatico = false) {
   let resultado
+  const extraFlags = estatico ? ['-frames:v', '1'] : ['-loop', '0']
   for (const calidad of CALIDADES) {
-    await run('ffmpeg', [...args, '-q:v', String(calidad), '-compression_level', '6', '-loop', '0', '-an', salida], { timeout: 90000 })
+    await run(
+      'ffmpeg',
+      [...args, '-q:v', String(calidad), '-compression_level', estatico ? '4' : '6', ...extraFlags, '-an', salida],
+      { timeout: 90000 }
+    )
     resultado = fs.readFileSync(salida)
     if (resultado.length <= MAX_WEBP) return resultado
   }
@@ -233,11 +228,35 @@ async function videoASticker(buffer) {
     return await codificarWebp([
       '-y', '-nostdin', '-threads', '2', '-i', entrada, '-t', String(MAX_SEGUNDOS),
       '-vf', `setpts=PTS-STARTPTS,fps=12,${FILTRO}`, '-vcodec', 'libwebp', '-preset', 'default'
-    ], salida)
+    ], salida, false)
   } finally {
     limpiar(entrada, salida)
   }
 }
+
+async function imagenASticker(buffer, segundos) {
+  const ext = tipoImagen(buffer)
+  const esAnimadoWebp = ext === 'webp' && buffer.includes(Buffer.from('ANIM'))
+  const entrada = temporal(ext)
+  const salida = temporal('webp')
+  fs.writeFileSync(entrada, buffer)
+  try {
+    if (!esAnimadoWebp) {
+      return await codificarWebp(
+        ['-y', '-nostdin', '-threads', '2', '-i', entrada, '-vf', FILTRO, '-vcodec', 'libwebp', '-preset', 'picture'],
+        salida,
+        true
+      )
+    }
+    return await codificarWebp(
+      ['-y', '-nostdin', '-threads', '2', '-loop', '1', '-t', String(segundos), '-i', entrada, '-vf', `fps=12,${FILTRO}`, '-vcodec', 'libwebp'],
+      salida,
+      false
+    )
+  } finally {
+    limpiar(entrada, salida)
+  }
+    }
 
 async function imagenASticker(buffer, segundos) {
   const entrada = temporal(tipoImagen(buffer))
