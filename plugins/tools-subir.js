@@ -5,7 +5,7 @@ import '../config.js';
 const API_URL = 'https://api.evogb.org/tools/upload';
 const API_KEY = global.evogbKey ?? global.apiKey ?? 'evogb-7BKa57hD';
 const SERVER = 'evogb';
-const MAX_SUBIDA_BYTES = 25 * 1024 * 1024;
+const MAX_SUBIDA_BYTES = 150 * 1024 * 1024;
 const tmpDir = path.join(process.cwd(), 'tmp');
 fs.mkdirSync(tmpDir, { recursive: true });
 
