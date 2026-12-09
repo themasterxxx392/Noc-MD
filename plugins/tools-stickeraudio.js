@@ -203,6 +203,16 @@ async function convertirAudio(buffer) {
   }
 }
 
+async function tieneAudio(buffer) {
+  const archivo = temporal('bin')
+  fs.writeFileSync(archivo, buffer)
+  try {
+    return /Audio:/.test(await infoFfmpeg(archivo))
+  } finally {
+    limpiar(archivo)
+  }
+}
+
 async function codificarWebp(args, salida, estatico = false) {
   let resultado
   const extraFlags = estatico ? ['-frames:v', '1'] : ['-loop', '0']
@@ -253,20 +263,6 @@ async function imagenASticker(buffer, segundos) {
       salida,
       false
     )
-  } finally {
-    limpiar(entrada, salida)
-  }
-    }
-
-async function imagenASticker(buffer, segundos) {
-  const entrada = temporal(tipoImagen(buffer))
-  const salida = temporal('webp')
-  fs.writeFileSync(entrada, buffer)
-  try {
-    return await codificarWebp([
-      '-y', '-nostdin', '-loop', '1', '-t', String(segundos), '-i', entrada,
-      '-vf', `fps=12,${FILTRO}`, '-vcodec', 'libwebp'
-    ], salida)
   } finally {
     limpiar(entrada, salida)
   }
