@@ -2,16 +2,15 @@ import fs from 'fs';
 import path from 'path';
 import '../config.js';
 
-const API_URL = 'https://api.evogb.org/tools/upload';
-const API_KEY = global.evogbKey ?? global.apiKey ?? 'evogb-7BKa57hD';
-const SERVER = 'evogb';
-const MAX_SUBIDA_BYTES = 150 * 1024 * 1024;
+const UPLOAD_URL = 'https://evogb.win/api/upload';
+const CHUNK_THRESHOLD_BYTES = 15 * 1024 * 1024; // A partir de 15 MB usa chunks
+const CHUNK_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB por fragmento
 const tmpDir = path.join(process.cwd(), 'tmp');
 fs.mkdirSync(tmpDir, { recursive: true });
 
 function detectarExtension(mime = '', nombre = '') {
-  const deNombre = path.extname(nombre || '').replace('.', '').toLowerCase();
-  if (deNombre) return deNombre;
+  const extArchivo = path.extname(nombre).replace('.', '').toLowerCase();
+  if (extArchivo) return extArchivo;
   const m = mime.toLowerCase();
   if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
   if (m.includes('png')) return 'png';
@@ -24,131 +23,160 @@ function detectarExtension(mime = '', nombre = '') {
   return 'bin';
 }
 
-function extraerLink(data) {
-  if (!data || typeof data !== 'object') return null;
-  return (
-    data.result_url ||
-    data.url ||
-    data.link ||
-    data.data?.result_url ||
-    data.data?.url ||
-    data.data?.link ||
-    data.result?.url ||
-    null
+function leerFragmento(filePath, start, length) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const stream = fs.createReadStream(filePath, { start, end: start + length - 1 });
+    stream.on('data', (d) => chunks.push(d));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+async function subirEnPartes(filePath, totalSize, mime, fileName, author) {
+  const totalChunks = Math.ceil(totalSize / CHUNK_SIZE_BYTES);
+  const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  let ultimaRespuesta = null;
+
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    const start = chunkIndex * CHUNK_SIZE_BYTES;
+    const length = Math.min(CHUNK_SIZE_BYTES, totalSize - start);
+    const chunkBuf = await leerFragmento(filePath, start, length);
+
+    const formData = new FormData();
+    formData.append(
+      'file',
+      new Blob([chunkBuf], { type: mime || 'application/octet-stream' }),
+      fileName
+    );
+    formData.append('chunkIndex', String(chunkIndex));
+    formData.append('totalChunks', String(totalChunks));
+    formData.append('uploadId', uploadId);
+    formData.append('author', String(author).slice(0, 50));
+
+    const res = await fetch(UPLOAD_URL, {
+      method: 'POST',
+      body: formData
+    });
+
+    const raw = await res.text();
+    if (res.status === 413) {
+      throw new Error(`Fragmento ${chunkIndex + 1}/${totalChunks} rechazado (413 Payload Too Large).`);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error(`Respuesta no JSON en fragmento ${chunkIndex + 1}/${totalChunks} (${res.status}): ${raw.slice(0, 120)}`);
+    }
+
+    if (!res.ok || data?.success === false || data?.status === false) {
+      throw new Error(data?.message || data?.error || `Error en fragmento ${chunkIndex + 1}/${totalChunks} (HTTP ${res.status})`);
+    }
+
+    ultimaRespuesta = data;
+  }
+
+  return ultimaRespuesta;
+}
+
+async function subirDirecto(filePath, mime, fileName, author) {
+  const bytes = await fs.promises.readFile(filePath);
+  const formData = new FormData();
+  formData.append(
+    'file',
+    new Blob([bytes], { type: mime || 'application/octet-stream' }),
+    fileName
   );
+  formData.append('author', String(author).slice(0, 50));
+
+  const res = await fetch(UPLOAD_URL, {
+    method: 'POST',
+    body: formData
+  });
+
+  const raw = await res.text();
+  if (res.status === 413) {
+    throw new Error('El servidor rechazó el archivo por peso excesivo (413 Payload Too Large).');
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error(`Respuesta no JSON (${res.status}): ${raw.slice(0, 120)}`);
+  }
+
+  if (!res.ok || data?.success === false || data?.status === false) {
+    throw new Error(data?.message || data?.error || `Error HTTP ${res.status}`);
+  }
+
+  return data;
 }
 
 let handler = async (m, { conn, usedPrefix, command }) => {
   const q = m.quoted ? m.quoted : m;
   const mime = (q.msg || q).mimetype || q.mediaType || '';
-  const tieneMedia = Boolean(mime) || typeof q.download === 'function';
 
-  if (!m.quoted && !mime) {
+  if (!mime && typeof q.download !== 'function') {
     return conn.reply(
       m.chat,
-      `❖ Responde a una imagen, video, audio, sticker o documento con *${usedPrefix + command}* para subirlo a *${SERVER}*.`,
+      `❖ Responde a una imagen, video, audio, sticker o documento con *${usedPrefix + command}*.`,
       m
     );
   }
 
-  if (!tieneMedia) {
-    return conn.reply(m.chat, '❏ Ese mensaje no contiene un archivo descargable.', m);
-  }
-
-  const author = global.author ?? global.info?.author ?? 'Platano67';
-  const tmpFile = path.join(tmpDir, `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
   const nombreOriginal = (q.msg || q).fileName || '';
   const ext = detectarExtension(mime, nombreOriginal);
-  const finalPath = `${tmpFile}.${ext}`;
+  const filePath = path.join(tmpDir, `evogb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
 
   try {
     await m.react('🕒');
 
-    const buffer = await q.download?.();
-    if (!buffer || !buffer.length) {
+    const media = await q.download?.();
+    if (!media?.length) {
       await m.react('✖️');
-      return conn.reply(m.chat, '❏ No pude descargar el archivo citado.', m);
+      return conn.reply(m.chat, '❏ No pude descargar el archivo.', m);
     }
 
-    await fs.promises.writeFile(finalPath, buffer);
-    const stats = await fs.promises.stat(finalPath);
-
-    if (stats.size > MAX_SUBIDA_BYTES) {
-      await m.react('✖️');
-      const mb = (stats.size / (1024 * 1024)).toFixed(2);
-      return conn.reply(
-        m.chat,
-        `❏ El archivo pesa *${mb} MB* y excede el límite permitido para subir a *${SERVER}* (413 Payload Too Large).`,
-        m
-      );
-    }
-
-    const bytes = await fs.promises.readFile(finalPath);
+    await fs.promises.writeFile(filePath, media);
+    const { size } = await fs.promises.stat(filePath);
     const fileName = nombreOriginal || `archivo_${Date.now()}.${ext}`;
+    const author = global.author ?? global.info?.author ?? 'Platano67';
 
-    const params = new URLSearchParams({
-      key: API_KEY,
-      server: SERVER,
-      method: 'local',
-      author,
-      expireValue: '0',
-      expireUnit: 'day'
-    });
+    const data = size > CHUNK_THRESHOLD_BYTES
+      ? await subirEnPartes(filePath, size, mime, fileName, author)
+      : await subirDirecto(filePath, mime, fileName, author);
 
-    const form = new FormData();
-    form.append('file', new Blob([bytes], { type: mime || 'application/octet-stream' }), fileName);
-
-    const res = await fetch(`${API_URL}?${params.toString()}`, {
-      method: 'POST',
-      headers: {
-        'x-api-key': API_KEY,
-        'Accept': 'application/json'
-      },
-      body: form
-    });
-
-    const rawText = await res.text();
-    if (res.status === 413) {
-      throw new Error(`El servidor rechazó el archivo por peso excesivo (413 Payload Too Large).`);
-    }
-
-    let json;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      throw new Error(`Respuesta no JSON (${res.status}): ${rawText.slice(0, 140)}`);
-    }
-
-    if (!res.ok || json?.status === false) {
-      throw new Error(json?.message || json?.error || `Error HTTP ${res.status}`);
-    }
-
-    const link = extraerLink(json);
+    const link = data?.url;
     if (!link) {
-      throw new Error(`No vino enlace en la respuesta: ${JSON.stringify(json).slice(0, 140)}`);
+      throw new Error(`No vino "url" en la respuesta: ${JSON.stringify(data).slice(0, 140)}`);
     }
+
+    const pesoTexto = data?.size || `${(size / (1024 * 1024)).toFixed(2)} MB`;
+    const duplicadoTexto = data?.is_duplicate ? '\n• *Duplicado:* Sí (enlace existente)' : '';
 
     await m.react('✔️');
-    const pesoMB = (stats.size / (1024 * 1024)).toFixed(2);
     return conn.reply(
       m.chat,
-      `❖ *Archivo subido*\n\n• *Servidor:* ${SERVER}\n• *Peso:* ${pesoMB} MB\n• *Enlace:* ${link}`,
+      `❖ *Subido a evogb.win*\n\n• *Archivo:* ${data?.name || fileName}\n• *Peso:* ${pesoTexto}\n• *Enlace:* ${link}${duplicadoTexto}`,
       m
     );
-  } catch (e) {
-    console.error('Error en uploader:', e);
+  } catch (err) {
+    console.error('Error en uploader evogb.win:', err);
     await m.react('✖️');
     return conn.reply(
       m.chat,
-      `⚠︎ Error al subir el archivo.\n> Usa *${usedPrefix}report* para informarlo.\n\n${e.message}`,
+      `⚠︎ Error al subir el archivo.\n> Usa *${usedPrefix}report* para informarlo.\n\n${err.message}`,
       m
     );
   } finally {
-    fs.promises.unlink(finalPath).catch(() => {});
+    fs.promises.unlink(filePath).catch(() => {});
   }
 };
 
-handler.help = ['upload', 'tourl'];
+handler.help = ['upload', 'tourl', 'subir'];
 handler.tags = ['tools'];
 handler.command = ['upload', 'tourl', 'subir'];
 
