@@ -306,9 +306,10 @@ async function crearSticker(m, conn, usedPrefix) {
     } else {
       ogg = fs.readFileSync(rutaAudio(clave))
       segundos = guardado.segundos
-      sticker = (t.sticker && original.includes(Buffer.from('ANIM')))
+      const baseSticker = (t.sticker && original.includes(Buffer.from('ANIM')))
         ? original
-        : await agregarExif(await imagenASticker(original, segundos), paquete, autor)
+        : await imagenASticker(original, segundos)
+      sticker = await agregarExif(baseSticker, paquete, autor)
     }
 
     await enviarStickerConAudio(conn, m.chat, sticker, ogg, segundos)
