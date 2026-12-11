@@ -26,14 +26,8 @@ function nombreDesdeUrl(urlStr, mime = '') {
     const base = decodeURIComponent(path.basename(u.pathname || '')).trim();
     if (base && base.includes('.')) return base;
   } catch {}
-  if (mime.includes('jpeg') || mime.includes('jpg')) return `archivo_${Date.now()}.jpg`;
-  if (mime.includes('png')) return `archivo_${Date.now()}.png`;
-  if (mime.includes('webp')) return `archivo_${Date.now()}.webp`;
-  if (mime.includes('gif')) return `archivo_${Date.now()}.gif`;
-  if (mime.includes('mp4')) return `video_${Date.now()}.mp4`;
-  if (mime.includes('ogg') || mime.includes('opus')) return `audio_${Date.now()}.ogg`;
-  if (mime.includes('mpeg') || mime.includes('mp3')) return `audio_${Date.now()}.mp3`;
-  if (mime.includes('pdf')) return `documento_${Date.now()}.pdf`;
+  if (mime.includes('mp4') || mime.startsWith('video/')) return `video_${Date.now()}.mp4`;
+  if (mime.includes('mpeg') || mime.includes('mp3') || mime.startsWith('audio/')) return `audio_${Date.now()}.mp3`;
   return `archivo_${Date.now()}.bin`;
 }
 
@@ -71,14 +65,22 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       throw new Error('El archivo descargado está vacío.');
     }
 
-    const fileName = nombreDesdeUrl(url, mime);
+    let fileName = nombreDesdeUrl(url, mime);
+    let docMime = mime || 'application/octet-stream';
+
+    if (mime.startsWith('video/') || mime.includes('mp4')) {
+      docMime = 'video/mp4';
+      if (!fileName.toLowerCase().endsWith('.mp4')) {
+        const sinExt = fileName.replace(/\.[^.]+$/, '') || `video_${Date.now()}`;
+        fileName = `${sinExt}.mp4`;
+      }
+    }
+
     filePath = path.join(tmpDir, `dl_${Date.now()}_${fileName}`);
     await fs.promises.writeFile(filePath, buffer);
 
     if (mime.startsWith('image/') && mime !== 'image/webp') {
       await conn.sendMessage(m.chat, { image: buffer, caption: `❖ *${fileName}*` }, { quoted: m });
-    } else if (mime.startsWith('video/')) {
-      await conn.sendMessage(m.chat, { video: buffer, caption: `❖ *${fileName}*` }, { quoted: m });
     } else if (mime.startsWith('audio/')) {
       await conn.sendMessage(
         m.chat,
@@ -91,7 +93,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
         {
           document: buffer,
           fileName,
-          mimetype: mime || 'application/octet-stream'
+          mimetype: docMime
         },
         { quoted: m }
       );
