@@ -176,8 +176,8 @@ let handler = async (m, { conn, usedPrefix, command }) => {
   }
 };
 
-handler.help = ['upload', 'tourl', 'subir'];
+handler.help = ['upload', 'subir'];
 handler.tags = ['tools'];
-handler.command = ['upload', 'tourl', 'subir'];
+handler.command = ['upload', 'subir'];
 
 export default handler;
