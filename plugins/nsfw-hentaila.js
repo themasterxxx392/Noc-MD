@@ -376,33 +376,40 @@ function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     let epNumber = episodeNum ? String(episodeNum).padStart(2, '0') : '';
 
     if (!epNumber) {
-        const epMatch = String(pageUrl || '').match(/(?:\/|-)(\d+)(?:\/|$|\?)/);
-        if (epMatch?.[1]) {
-            epNumber = epMatch[1].padStart(2, '0');
-        } else {
-            epNumber = '01';
-        }
+        const h1Text = $('h1').first().text().trim();
+        const epMatch = h1Text.match(/(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*(\d+)/i)
+            || String(pageUrl || '').match(/(?:\/|-)(\d+)(?:\/|$|\?)/);
+        epNumber = epMatch?.[1] ? epMatch[1].padStart(2, '0') : '01';
     }
 
-    const candidatoHtml =
+    const h1El = $('h1').first();
+    const linkSerie = $('a[href*="/media/"]').filter((_, el) => {
+        const t = $(el).text().trim();
+        return t && !/^episodio\s*\d+/i.test(t) && !/ver\s+/i.test(t);
+    }).first().text().trim();
+
+    const prevText = h1El.prev().text().trim();
+
+    const rawTitle =
         seriesTitle ||
-        $('h1').first().text().trim() ||
-        $('meta[property="og:title"]').attr('content')?.trim() ||
+        linkSerie ||
+        prevText ||
+        h1El.text().trim() ||
         $('title').text().trim() ||
         '';
 
-    const cleanTitle = candidatoHtml
+    const cleanTitle = rawTitle
         .replace(/^\s*ver\s+/i, '')
         .replace(/\s*[-|–—]\s*hentaila.*$/i, '')
+        .replace(/^(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*\d+\s*$/i, '')
         .replace(/\s*(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*\d+.*$/i, '')
-        .replace(/\s+\d+\s*$/i, '')
         .replace(/[\\/:*?"<>|]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 
     const finalName = cleanTitle || 'Hentai Video';
     return `${epNumber} ${finalName}.mp4`;
-        }
+}
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
