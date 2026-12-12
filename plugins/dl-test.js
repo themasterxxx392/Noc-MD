@@ -95,17 +95,23 @@ async function descargarDirectoAArchivo(downloadUrl, outFile, cookieHeader) {
 }
 
 async function descargarM3u8AArchivo(m3u8Url, outFile) {
-    const headersArg = `User-Agent: ${UA}\r\nReferer: https://flowvideoplayer.com/\r\n`;
+    const headersArg = `User-Agent: ${UA}\r\nReferer: https://flowvideoplayer.com/\r\nOrigin: https://flowvideoplayer.com\r\n`;
 
-    await run('ffmpeg', [
-        '-y',
-        '-nostdin',
-        '-headers', headersArg,
-        '-i', m3u8Url,
-        '-c', 'copy',
-        '-bsf:a', 'aac_adtstoasc',
-        outFile
-    ], { timeout: 240000 });
+    try {
+        await run('ffmpeg', [
+            '-y',
+            '-nostdin',
+            '-headers', headersArg,
+            '-i', m3u8Url,
+            '-c', 'copy',
+            '-bsf:a', 'aac_adtstoasc',
+            outFile
+        ], { timeout: 240000 });
+    } catch (err) {
+        const stderr = String(err?.stderr || '').trim();
+        const ultimaLinea = stderr.split('\n').filter(Boolean).slice(-2).join(' | ');
+        throw new Error(ultimaLinea || err?.message || 'Error al descargar el stream HLS con ffmpeg.');
+    }
 }
 
 async function resolverYDescargarTerabox(teraboxUrl) {
@@ -126,9 +132,9 @@ async function resolverYDescargarTerabox(teraboxUrl) {
     let lastError = null;
 
     try {
-        if (item.download_url) {
+        if (item.fast_stream_url) {
             try {
-                await descargarDirectoAArchivo(item.download_url, outFile, cookieHeader);
+                await descargarM3u8AArchivo(item.fast_stream_url, outFile);
                 const st = fs.statSync(outFile);
                 if (st.size >= 100000) ok = true;
             } catch (e) {
@@ -137,9 +143,9 @@ async function resolverYDescargarTerabox(teraboxUrl) {
             }
         }
 
-        if (!ok && item.fast_stream_url) {
+        if (!ok && item.download_url) {
             try {
-                await descargarM3u8AArchivo(item.fast_stream_url, outFile);
+                await descargarDirectoAArchivo(item.download_url, outFile, cookieHeader);
                 const st = fs.statSync(outFile);
                 if (st.size >= 100000) ok = true;
             } catch (e) {
