@@ -30,43 +30,61 @@ function formatearNombreArchivo(item) {
 }
 
 async function consultarFlowTerabox(teraboxUrl) {
-    const pageRes = await axios.get('https://flowvideoplayer.com/terabox-video-downloader-without-login', {
-        headers: {
-            'User-Agent': UA,
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-        },
-        timeout: 15000
-    });
+    let csrfToken = '';
+    let cookieHeader = '';
 
-    const html = String(pageRes.data || '');
-    const csrfMatch = html.match(/name="csrf-token"\s+content="([^"]+)"/i);
-    const csrfToken = csrfMatch?.[1] || '';
-
-    const setCookie = pageRes.headers['set-cookie'];
-    const cookieHeader = Array.isArray(setCookie)
-        ? setCookie.map(c => c.split(';')[0]).join('; ')
-        : '';
-
-    const { data } = await axios.post(
-        'https://flowvideoplayer.com/search/video',
-        { url: teraboxUrl },
-        {
+    try {
+        const pageRes = await axios.get('https://flowvideoplayer.com/terabox-video-downloader-without-login', {
             headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
-                ...(cookieHeader ? { 'Cookie': cookieHeader } : {}),
                 'User-Agent': UA,
-                'Referer': 'https://flowvideoplayer.com/'
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
             },
-            timeout: 25000
-        }
-    );
+            timeout: 15000
+        });
+
+        const html = String(pageRes.data || '');
+        const csrfMatch = html.match(/name="csrf-token"\s+content="([^"]+)"/i);
+        csrfToken = csrfMatch?.[1] || '';
+
+        const setCookie = pageRes.headers['set-cookie'];
+        cookieHeader = Array.isArray(setCookie)
+            ? setCookie.map(c => c.split(';')[0]).join('; ')
+            : '';
+    } catch (pageErr) {
+        const status = pageErr?.response?.status;
+        throw new Error(`[GET página] ${status ? `HTTP ${status} - ` : ''}${pageErr.message}`);
+    }
+
+    let data;
+    try {
+        const res = await axios.post(
+            'https://flowvideoplayer.com/search/video',
+            { url: teraboxUrl },
+            {
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+                    ...(cookieHeader ? { 'Cookie': cookieHeader } : {}),
+                    'User-Agent': UA,
+                    'Referer': 'https://flowvideoplayer.com/'
+                },
+                timeout: 25000
+            }
+        );
+        data = res.data;
+    } catch (postErr) {
+        const status = postErr?.response?.status;
+        const bodyText = typeof postErr?.response?.data === 'string'
+            ? postErr.response.data.slice(0, 120)
+            : JSON.stringify(postErr?.response?.data || '').slice(0, 120);
+        throw new Error(`[POST /search/video] ${status ? `HTTP ${status} - ` : ''}${postErr.message}${bodyText ? ` | ${bodyText}` : ''}`);
+    }
 
     const item = Array.isArray(data?.response) ? data.response[0] : null;
     if (!data?.status || !item) {
-        throw new Error(data?.message || data?.error || 'No se obtuvo información del video.');
+        throw new Error(`[API sin item] ${data?.message || data?.error || JSON.stringify(data).slice(0, 120)}`);
     }
 
     return { item, cookieHeader };
@@ -92,6 +110,12 @@ async function descargarDirectoAArchivo(downloadUrl, outFile, cookieHeader) {
         writer.on('error', reject);
         res.data.on('error', reject);
     });
+
+    const st = fs.statSync(outFile);
+    if (st.size < 100000) {
+        const preview = fs.readFileSync(outFile, 'utf8').replace(/\s+/g, ' ').trim().slice(0, 140);
+        throw new Error(`Respuesta muy pequeña (${st.size} bytes): ${preview || 'vacía'}`);
+    }
 }
 
 async function descargarM3u8AArchivo(m3u8Url, outFile) {
@@ -112,6 +136,11 @@ async function descargarM3u8AArchivo(m3u8Url, outFile) {
         const ultimaLinea = stderr.split('\n').filter(Boolean).slice(-2).join(' | ');
         throw new Error(ultimaLinea || err?.message || 'Error al descargar el stream HLS con ffmpeg.');
     }
+
+    const st = fs.statSync(outFile);
+    if (st.size < 100000) {
+        throw new Error(`Salida de ffmpeg demasiado pequeña (${st.size} bytes).`);
+    }
 }
 
 async function resolverYDescargarTerabox(teraboxUrl) {
@@ -129,33 +158,35 @@ async function resolverYDescargarTerabox(teraboxUrl) {
 
     const outFile = path.join(tmpDir, `tb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`);
     let ok = false;
-    let lastError = null;
+    const errores = [];
 
     try {
         if (item.fast_stream_url) {
             try {
                 await descargarM3u8AArchivo(item.fast_stream_url, outFile);
-                const st = fs.statSync(outFile);
-                if (st.size >= 100000) ok = true;
+                ok = true;
             } catch (e) {
-                lastError = e;
+                errores.push(`[HLS/ffmpeg] ${e.message}`);
                 ok = false;
             }
+        } else {
+            errores.push('[HLS/ffmpeg] fast_stream_url vacío');
         }
 
         if (!ok && item.download_url) {
             try {
                 await descargarDirectoAArchivo(item.download_url, outFile, cookieHeader);
-                const st = fs.statSync(outFile);
-                if (st.size >= 100000) ok = true;
+                ok = true;
             } catch (e) {
-                lastError = e;
+                errores.push(`[Direct] ${e.message}`);
                 ok = false;
             }
+        } else if (!ok) {
+            errores.push('[Direct] download_url vacío');
         }
 
         if (!ok) {
-            throw new Error(lastError?.message || 'No se pudo descargar el archivo desde Flow Video Player.');
+            throw new Error(errores.join('\n') || 'No se pudo descargar el archivo desde Flow Video Player.');
         }
 
         const stats = fs.statSync(outFile);
@@ -221,4 +252,4 @@ handler.tags = ['downloader'];
 handler.help = ['terabox <url>'];
 handler.exp = 0;
 
-export default handler;   
+export default handler;
