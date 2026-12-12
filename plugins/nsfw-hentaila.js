@@ -373,7 +373,6 @@ async function getSeriesDetails(seriesUrl) {
 }
 
 function formatFileName(pageUrl, $, episodeNum) {
-function formatFileName(pageUrl, $, episodeNum) {
     let epNumber = episodeNum ? String(episodeNum).padStart(2, '0') : '';
 
     const urlMatch = pageUrl.match(/\/(?:media|ver)\/([^\/]+)(?:\/(\d+))?/i);
@@ -405,7 +404,7 @@ function formatFileName(pageUrl, $, episodeNum) {
     }
 
     return `${epNumber} ${animeName}.mp4`;
-                     }
+}
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
