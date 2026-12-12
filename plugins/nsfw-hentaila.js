@@ -373,40 +373,39 @@ async function getSeriesDetails(seriesUrl) {
 }
 
 function formatFileName(pageUrl, $, episodeNum) {
-    let animeName = '';
+function formatFileName(pageUrl, $, episodeNum) {
     let epNumber = episodeNum ? String(episodeNum).padStart(2, '0') : '';
 
     const urlMatch = pageUrl.match(/\/(?:media|ver)\/([^\/]+)(?:\/(\d+))?/i);
-    if (urlMatch) {
-        let slug = urlMatch[1];
-        let epFromUrl = urlMatch[2];
-
-        if (!epNumber && epFromUrl) {
-            epNumber = epFromUrl.padStart(2, '0');
-        }
-
-        animeName = slug
-            .replace(/^-+|-+$/g, '')
-            .replace(/-/g, ' ')
-            .replace(/\b\w/g, l => l.toUpperCase());
+    if (!epNumber && urlMatch?.[2]) {
+        epNumber = urlMatch[2].padStart(2, '0');
     }
-
     if (!epNumber) {
         epNumber = '01';
     }
 
+    const rawTitle = ($('h1').first().text().trim() || $('title').text().trim() || '')
+        .replace(/^ver\s+/i, '')
+        .replace(/\s*-\s*hentaila.*$/i, '')
+        .replace(/\s*(?:episodio|capitulo|cap\.?|ep\.?)\s*\d+.*$/i, '')
+        .trim();
+
+    let animeName = rawTitle.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+
+    if (!animeName && urlMatch?.[1]) {
+        animeName = urlMatch[1]
+            .replace(/^-+|-+$/g, '')
+            .replace(/-/g, ' ')
+            .replace(/\b\w/g, l => l.toUpperCase())
+            .trim();
+    }
+
     if (!animeName) {
-        const pageTitle = $('h1').first().text().trim() || $('title').text().trim();
-        animeName = pageTitle
-            .replace(/ver\s+/i, '')
-            .replace(/episodio.*/i, '')
-            .replace(/capitulo.*/i, '')
-            .replace(/[\\/:*?"<>|]/g, '')
-            .trim() || 'Hentai Video';
+        animeName = 'Hentai Video';
     }
 
     return `${epNumber} ${animeName}.mp4`;
-             }
+                     }
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
