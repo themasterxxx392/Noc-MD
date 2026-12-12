@@ -802,7 +802,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     await m.react('✔️');
 };
 
-handler.command = ['hentaila2', 'hla'];
+handler.command = ['hentaila', 'hla'];
 handler.customPrefix = /^\d{1,4}$/;
 handler.tags = ['downloader'];
 handler.help = ['hentaila'];
