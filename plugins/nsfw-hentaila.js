@@ -372,41 +372,37 @@ async function getSeriesDetails(seriesUrl) {
     }
 }
 
-function formatFileName(pageUrl, $, episodeNum) {
-    let animeName = '';
+function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     let epNumber = episodeNum ? String(episodeNum).padStart(2, '0') : '';
 
-    const urlMatch = pageUrl.match(/\/(?:media|ver)\/([^\/]+)(?:\/(\d+))?/i);
-    if (urlMatch) {
-        let slug = urlMatch[1];
-        let epFromUrl = urlMatch[2];
-
-        if (!epNumber && epFromUrl) {
-            epNumber = epFromUrl.padStart(2, '0');
-        }
-
-        animeName = slug
-            .replace(/^-+|-+$/g, '')
-            .replace(/-/g, ' ')
-            .replace(/\b\w/g, l => l.toUpperCase());
-    }
-
     if (!epNumber) {
-        epNumber = '01';
+        const epMatch = String(pageUrl || '').match(/(?:\/|-)(\d+)(?:\/|$|\?)/);
+        if (epMatch?.[1]) {
+            epNumber = epMatch[1].padStart(2, '0');
+        } else {
+            epNumber = '01';
+        }
     }
 
-    if (!animeName) {
-        const pageTitle = $('h1').first().text().trim() || $('title').text().trim();
-        animeName = pageTitle
-            .replace(/ver\s+/i, '')
-            .replace(/episodio.*/i, '')
-            .replace(/capitulo.*/i, '')
-            .replace(/[\\/:*?"<>|]/g, '')
-            .trim() || 'Hentai Video';
-    }
+    const candidatoHtml =
+        seriesTitle ||
+        $('h1').first().text().trim() ||
+        $('meta[property="og:title"]').attr('content')?.trim() ||
+        $('title').text().trim() ||
+        '';
 
-    return `${epNumber} ${animeName}.mp4`;
-             }
+    const cleanTitle = candidatoHtml
+        .replace(/^\s*ver\s+/i, '')
+        .replace(/\s*[-|–—]\s*hentaila.*$/i, '')
+        .replace(/\s*(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*\d+.*$/i, '')
+        .replace(/\s+\d+\s*$/i, '')
+        .replace(/[\\/:*?"<>|]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const finalName = cleanTitle || 'Hentai Video';
+    return `${epNumber} ${finalName}.mp4`;
+        }
 
     async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
     const { data: html } = await axios.get(pageUrl, {
