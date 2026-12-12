@@ -77,7 +77,8 @@ async function descargarDirectoAArchivo(downloadUrl, outFile, cookieHeader) {
         responseType: 'stream',
         headers: {
             'User-Agent': UA,
-            'Referer': 'https://flowvideoplayer.com/',
+            'Origin': 'https://flowvideoplayer.com',
+            'Referer': 'https://flowvideoplayer.com/terabox-video-downloader-without-login',
             ...(cookieHeader ? { 'Cookie': cookieHeader } : {})
         },
         maxRedirects: 5,
@@ -122,6 +123,7 @@ async function resolverYDescargarTerabox(teraboxUrl) {
 
     const outFile = path.join(tmpDir, `tb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`);
     let ok = false;
+    let lastError = null;
 
     try {
         if (item.download_url) {
@@ -129,24 +131,30 @@ async function resolverYDescargarTerabox(teraboxUrl) {
                 await descargarDirectoAArchivo(item.download_url, outFile, cookieHeader);
                 const st = fs.statSync(outFile);
                 if (st.size >= 100000) ok = true;
-            } catch {
+            } catch (e) {
+                lastError = e;
                 ok = false;
             }
         }
 
         if (!ok && item.fast_stream_url) {
-            await descargarM3u8AArchivo(item.fast_stream_url, outFile);
-            const st = fs.statSync(outFile);
-            if (st.size >= 100000) ok = true;
+            try {
+                await descargarM3u8AArchivo(item.fast_stream_url, outFile);
+                const st = fs.statSync(outFile);
+                if (st.size >= 100000) ok = true;
+            } catch (e) {
+                lastError = e;
+                ok = false;
+            }
         }
 
         if (!ok) {
-            throw new Error('No se pudo descargar el archivo desde Flow Video Player.');
+            throw new Error(lastError?.message || 'No se pudo descargar el archivo desde Flow Video Player.');
         }
 
         const stats = fs.statSync(outFile);
         if (stats.size >= MAX_SIZE_BYTES) {
-            throw new Error(`El archivo descargado supera el límite de 1024 MB.`);
+            throw new Error('El archivo descargado supera el límite de 1024 MB.');
         }
 
         const tempCopy = path.join(os.tmpdir(), path.basename(outFile));
