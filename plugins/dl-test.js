@@ -29,27 +29,61 @@ function formatearNombreArchivo(item) {
     return rawName.toLowerCase().endsWith(ext.toLowerCase()) ? rawName : `${rawName}${ext}`;
 }
 
+function extraerCookiesYToken(setCookieHeader, html) {
+    const cookies = [];
+    let xsrfToken = '';
+
+    if (Array.isArray(setCookieHeader)) {
+        for (const rawCookie of setCookieHeader) {
+            const firstPart = String(rawCookie).split(';')[0].trim();
+            if (!firstPart) continue;
+            cookies.push(firstPart);
+
+            const eqIdx = firstPart.indexOf('=');
+            if (eqIdx > 0) {
+                const name = firstPart.slice(0, eqIdx).trim();
+                const val = firstPart.slice(eqIdx + 1).trim();
+                if (name === 'XSRF-TOKEN') {
+                    try {
+                        xsrfToken = decodeURIComponent(val);
+                    } catch {
+                        xsrfToken = val;
+                    }
+                }
+            }
+        }
+    }
+
+    const csrfMatch = String(html || '').match(/name="csrf-token"\s+content="([^"]+)"/i);
+    const csrfToken = csrfMatch?.[1] || xsrfToken || '';
+
+    return {
+        cookieHeader: cookies.join('; '),
+        csrfToken,
+        xsrfToken
+    };
+}
+
 async function consultarFlowTerabox(teraboxUrl) {
     let csrfToken = '';
+    let xsrfToken = '';
     let cookieHeader = '';
 
     try {
         const pageRes = await axios.get('https://flowvideoplayer.com/terabox-video-downloader-without-login', {
             headers: {
                 'User-Agent': UA,
-                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+                'Accept-Language': 'es-PE,es;q=0.9,en;q=0.8'
             },
             timeout: 15000
         });
 
         const html = String(pageRes.data || '');
-        const csrfMatch = html.match(/name="csrf-token"\s+content="([^"]+)"/i);
-        csrfToken = csrfMatch?.[1] || '';
-
-        const setCookie = pageRes.headers['set-cookie'];
-        cookieHeader = Array.isArray(setCookie)
-            ? setCookie.map(c => c.split(';')[0]).join('; ')
-            : '';
+        const parsed = extraerCookiesYToken(pageRes.headers['set-cookie'], html);
+        csrfToken = parsed.csrfToken;
+        xsrfToken = parsed.xsrfToken;
+        cookieHeader = parsed.cookieHeader;
     } catch (pageErr) {
         const status = pageErr?.response?.status;
         throw new Error(`[GET página] ${status ? `HTTP ${status} - ` : ''}${pageErr.message}`);
@@ -63,12 +97,14 @@ async function consultarFlowTerabox(teraboxUrl) {
             {
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
+                    'Accept': 'application/json, text/plain, */*',
                     'X-Requested-With': 'XMLHttpRequest',
+                    'Origin': 'https://flowvideoplayer.com',
+                    'Referer': 'https://flowvideoplayer.com/terabox-video-downloader-without-login',
                     ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+                    ...(xsrfToken ? { 'X-XSRF-TOKEN': xsrfToken } : {}),
                     ...(cookieHeader ? { 'Cookie': cookieHeader } : {}),
-                    'User-Agent': UA,
-                    'Referer': 'https://flowvideoplayer.com/'
+                    'User-Agent': UA
                 },
                 timeout: 25000
             }
@@ -77,14 +113,19 @@ async function consultarFlowTerabox(teraboxUrl) {
     } catch (postErr) {
         const status = postErr?.response?.status;
         const bodyText = typeof postErr?.response?.data === 'string'
-            ? postErr.response.data.slice(0, 120)
-            : JSON.stringify(postErr?.response?.data || '').slice(0, 120);
+            ? postErr.response.data.slice(0, 140)
+            : JSON.stringify(postErr?.response?.data || '').slice(0, 140);
         throw new Error(`[POST /search/video] ${status ? `HTTP ${status} - ` : ''}${postErr.message}${bodyText ? ` | ${bodyText}` : ''}`);
+    }
+
+    if (typeof data === 'string') {
+        throw new Error(`[Respuesta texto] ${data.replace(/\s+/g, ' ').trim().slice(0, 140)}`);
     }
 
     const item = Array.isArray(data?.response) ? data.response[0] : null;
     if (!data?.status || !item) {
-        throw new Error(`[API sin item] ${data?.message || data?.error || JSON.stringify(data).slice(0, 120)}`);
+        const msg = data?.message || data?.error || JSON.stringify(data || {}).slice(0, 140);
+        throw new Error(`[Bloqueo / sin datos] ${msg}`);
     }
 
     return { item, cookieHeader };
