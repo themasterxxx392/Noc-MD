@@ -22,10 +22,10 @@ const activeDownloads = new Set();
 const LOCK_TTL_MS = 3 * 60 * 1000;
 
 const CONCURRENCY = 6;
-const keepAliveAgent = new https.Agent({ 
-    keepAlive: true, 
-    maxSockets: CONCURRENCY + 2, 
-    keepAliveMsecs: 10000 
+const keepAliveAgent = new https.Agent({
+    keepAlive: true,
+    maxSockets: CONCURRENCY + 2,
+    keepAliveMsecs: 10000
 });
 
 function formatMB(bytes) {
@@ -135,7 +135,7 @@ async function getMediafireDirectLink(mediafireUrl) {
         let targetUrl = await resolveRedirectIfNeeded(mediafireUrl);
 
         const { data: html } = await axios.get(targetUrl, {
-            headers: { 
+            headers: {
                 'User-Agent': UA,
                 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
                 'Referer': 'https://www.mediafire.com/'
@@ -184,7 +184,7 @@ async function getYourUploadDirectLink(yourUploadUrl) {
 
                 const $ = cheerio.load(data);
 
-                const ogVideo = $('meta[property="og:video"]').attr('content') || 
+                const ogVideo = $('meta[property="og:video"]').attr('content') ||
                                 $('meta[property="og:video:src"]').attr('content') ||
                                 $('meta[name="twitter:player"]').attr('content');
                 if (ogVideo) return ogVideo;
@@ -256,9 +256,9 @@ async function searchHentaiLA(query) {
     try {
         const searchUrl = `https://hentaila.com/catalogo?search=${encodeURIComponent(query)}`;
         const { data: html } = await axios.get(searchUrl, {
-            headers: { 
-                'User-Agent': UA, 
-                'Referer': 'https://hentaila.com/' 
+            headers: {
+                'User-Agent': UA,
+                'Referer': 'https://hentaila.com/'
             },
             timeout: 10000
         });
@@ -311,8 +311,8 @@ async function getSeriesDetails(seriesUrl) {
 
         const title = $('h1').first().text().trim() || $('title').text().replace(/-.*/, '').trim();
 
-        let rawPoster = $('meta[property="og:image"]').attr('content') || 
-                        $('meta[name="twitter:image"]').attr('content') || 
+        let rawPoster = $('meta[property="og:image"]').attr('content') ||
+                        $('meta[name="twitter:image"]').attr('content') ||
                         $('.cover img, .poster img, .anime-cover img').attr('data-src') ||
                         $('.cover img, .poster img, .anime-cover img').attr('src') || '';
 
@@ -332,8 +332,8 @@ async function getSeriesDetails(seriesUrl) {
         });
 
         let synopsis = $('.sinopsis, .synopsis, .description, .story, #synopsis').text().trim() ||
-                       $('meta[property="og:description"]').attr('content') || 
-                       $('meta[name="description"]').attr('content') || 
+                       $('meta[property="og:description"]').attr('content') ||
+                       $('meta[name="description"]').attr('content') ||
                        'Sin descripcion disponible.';
 
         synopsis = synopsis.replace(/^ver\s+/i, '').replace(/\s+/g, ' ').trim();
@@ -376,42 +376,19 @@ function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     let epNumber = episodeNum ? String(episodeNum).padStart(2, '0') : '';
 
     if (!epNumber) {
-        const h1Text = $('h1').first().text().trim();
-        const epMatch = h1Text.match(/(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*(\d+)/i)
-            || String(pageUrl || '').match(/(?:\/|-)(\d+)(?:\/|$|\?)/);
+        const epMatch = String(pageUrl || '').match(/(?:\/|-)(\d+)(?:\/|$|\?)/);
         epNumber = epMatch?.[1] ? epMatch[1].padStart(2, '0') : '01';
     }
 
-    const h1El = $('h1').first();
-    const linkSerie = $('a[href*="/media/"]').filter((_, el) => {
-        const t = $(el).text().trim();
-        return t && !/^episodio\s*\d+/i.test(t) && !/ver\s+/i.test(t);
-    }).first().text().trim();
-
-    const prevText = h1El.prev().text().trim();
-
-    const rawTitle =
-        seriesTitle ||
-        linkSerie ||
-        prevText ||
-        h1El.text().trim() ||
-        $('title').text().trim() ||
-        '';
-
-    const cleanTitle = rawTitle
-        .replace(/^\s*ver\s+/i, '')
-        .replace(/\s*[-|–—]\s*hentaila.*$/i, '')
-        .replace(/^(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*\d+\s*$/i, '')
-        .replace(/\s*(?:episodio|cap[ií]tulo|cap\.?|ep\.?)\s*\d+.*$/i, '')
+    const baseName = (seriesTitle || '')
         .replace(/[\\/:*?"<>|]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 
-    const finalName = cleanTitle || 'Hentai Video';
-    return `${epNumber} ${finalName}.mp4`;
+    return `${epNumber} ${baseName || 'Hentai Video'}.mp4`;
 }
 
-    async function getHentaiLADownloadUrl(pageUrl, episodeNum) {
+async function getHentaiLADownloadUrl(pageUrl, episodeNum, seriesTitle = '') {
     const { data: html } = await axios.get(pageUrl, {
         headers: {
             'User-Agent': UA,
@@ -421,7 +398,7 @@ function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     });
 
     const $ = cheerio.load(html);
-    const fileName = formatFileName(pageUrl, $, episodeNum);
+    const fileName = formatFileName(pageUrl, $, episodeNum, seriesTitle);
 
     const links = {
         mediafire: null,
@@ -485,9 +462,9 @@ function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     if (!links.mega) {
         const match = html.match(/https?:\/\/(?:www\.)?mega\.(?:nz|co\.nz)\/([^\s"'<>]+)/i);
         if (match) links.mega = match[0];
-        }
+    }
 
-        const providers = [
+    const providers = [
         {
             name: 'Mediafire',
             link: links.mediafire,
@@ -555,7 +532,7 @@ function formatFileName(pageUrl, $, episodeNum, seriesTitle = '') {
     return null;
 }
 
-async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
+async function processDownload(m, conn, downloadUrlTarget, episodeNum, seriesTitle = '') {
     const lockKey = `${m.chat}:${downloadUrlTarget}`;
     if (activeDownloads.has(lockKey)) return;
 
@@ -565,7 +542,7 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
     await m.react('🕒');
 
     try {
-        const resolved = await getHentaiLADownloadUrl(downloadUrlTarget, episodeNum);
+        const resolved = await getHentaiLADownloadUrl(downloadUrlTarget, episodeNum, seriesTitle);
 
         if (!resolved) {
             await m.react('✖️');
@@ -583,8 +560,8 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
             let acceptRanges = false;
 
             try {
-                const head = await axios.head(downloadUrl, { 
-                    headers: { 'User-Agent': UA, 'Referer': referer }, 
+                const head = await axios.head(downloadUrl, {
+                    headers: { 'User-Agent': UA, 'Referer': referer },
                     timeout: 10000,
                     httpsAgent: keepAliveAgent
                 });
@@ -606,10 +583,10 @@ async function processDownload(m, conn, downloadUrlTarget, episodeNum) {
             } else {
                 const fileResponse = await axios.get(downloadUrl, {
                     responseType: 'arraybuffer',
-                    headers: { 
-                        'User-Agent': UA, 
+                    headers: {
+                        'User-Agent': UA,
                         'Referer': referer,
-                        'Range': 'bytes=0-' 
+                        'Range': 'bytes=0-'
                     },
                     timeout: 300000,
                     httpsAgent: keepAliveAgent
@@ -728,7 +705,13 @@ async function mostrarSerie(m, conn, url) {
         enviado = await conn.sendMessage(m.chat, { text: txt }, { quoted: m });
     }
 
-    guardarSesion(enviado, { tipo: 'serie', chat: m.chat, usuario: m.sender, episodios: details.episodes });
+    guardarSesion(enviado, {
+        tipo: 'serie',
+        chat: m.chat,
+        usuario: m.sender,
+        title: details.title,
+        episodios: details.episodes
+    });
     await m.react('✔️');
 }
 
@@ -763,7 +746,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             const ultimo = sesion.episodios[sesion.episodios.length - 1].num;
             return m.reply(`⚠️ Ese capítulo no existe. Elige uno del *${primero}* al *${ultimo}*.`);
         }
-        return processDownload(m, conn, episodio.url, episodio.num);
+        return processDownload(m, conn, episodio.url, episodio.num, sesion.title);
     }
 
     if (!text) {
