@@ -52,7 +52,11 @@ function limpiarSesionesExpiradas() {
 
 function guardarSesion(mensajeEnviado, datos) {
     limpiarSesionesExpiradas();
-    const msgId = mensajeEnviado?.key?.id || mensajeEnviado?.id || mensajeEnviado?.stanzaId || `fallback_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const msgId =
+        mensajeEnviado?.key?.id ||
+        mensajeEnviado?.id ||
+        mensajeEnviado?.stanzaId ||
+        `sesion_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     const entrada = {
         ...datos,
@@ -85,11 +89,10 @@ function buscarSesion(m, tipoEsperado = null) {
         }
     }
 
-    if (!m?.quoted) return null;
-
     let candidata = null;
     for (const sesion of sesionesTerabox.values()) {
-        if (sesion.chat !== m.chat || sesion.usuario !== m.sender) continue;
+        if (sesion.chat !== m.chat) continue;
+        if (m.sender && sesion.usuario && sesion.usuario !== m.sender) continue;
         if (tipoEsperado && sesion.tipo !== tipoEsperado) continue;
         if (!candidata || sesion.creadoEn > candidata.creadoEn) {
             candidata = sesion;
@@ -507,63 +510,62 @@ async function ejecutarDescargaArchivo(m, conn, { item, cookieHeader }) {
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     const prefijo = usedPrefix || '.';
-    const rawText = String(text || '').trim();
-    const esSeleccionNumerica = /^\d{1,4}$/.test(rawText) && Boolean(m?.quoted);
+    const rawText = String(text || m.text || m.body || '').trim();
+    const url = extraerLinkTerabox(rawText);
+    const esNumeroCorto = /^\d{1,4}$/.test(rawText) && !url;
 
-    if (esSeleccionNumerica) {
+    if (esNumeroCorto) {
         const sesionSeleccion = buscarSesion(m);
-        if (!sesionSeleccion) {
+        if (sesionSeleccion) {
+            if (sesionSeleccion.usuario && m.sender && sesionSeleccion.usuario !== m.sender) {
+                return m.reply('⚠️ Solo el usuario que inició esta búsqueda puede elegir una opción.');
+            }
+
+            const numero = parseInt(rawText, 10);
+            await m.react('🕒');
+
+            try {
+                if (sesionSeleccion.tipo === 'carpetas') {
+                    const carpetaElegida = sesionSeleccion.folders?.[numero - 1];
+                    if (!carpetaElegida) {
+                        await m.react('✖️');
+                        return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.folders.length}*.`);
+                    }
+
+                    const sesionAjax = sesionSeleccion.sesion || await iniciarSesionAjax();
+                    const sub = await explorarCarpeta(sesionSeleccion.url, carpetaElegida.dir, sesionAjax, 1);
+                    await procesarExploracion(m, conn, {
+                        url: sesionSeleccion.url,
+                        files: sub.files,
+                        folders: sub.folders,
+                        sesion: sesionAjax
+                    });
+                    return;
+                }
+
+                if (sesionSeleccion.tipo === 'archivos') {
+                    const archivoElegido = sesionSeleccion.files?.[numero - 1];
+                    if (!archivoElegido) {
+                        await m.react('✖️');
+                        return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.files.length}*.`);
+                    }
+
+                    await ejecutarDescargaArchivo(m, conn, {
+                        item: archivoElegido,
+                        cookieHeader: sesionSeleccion.sesion?.cookieHeader || ''
+                    });
+                    return;
+                }
+            } catch (err) {
+                await m.react('✖️');
+                return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
+            }
             return;
-        }
-
-        if (sesionSeleccion.usuario && sesionSeleccion.usuario !== m.sender) {
-            return m.reply('⚠️ Solo el usuario que inició esta búsqueda puede elegir una opción.');
-        }
-
-        const numero = parseInt(rawText, 10);
-        await m.react('🕒');
-
-        try {
-            if (sesionSeleccion.tipo === 'carpetas') {
-                const carpetaElegida = sesionSeleccion.folders?.[numero - 1];
-                if (!carpetaElegida) {
-                    await m.react('✖️');
-                    return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.folders.length}*.`);
-                }
-
-                const sesionAjax = sesionSeleccion.sesion || await iniciarSesionAjax();
-                const sub = await explorarCarpeta(sesionSeleccion.url, carpetaElegida.dir, sesionAjax, 1);
-                await procesarExploracion(m, conn, {
-                    url: sesionSeleccion.url,
-                    files: sub.files,
-                    folders: sub.folders,
-                    sesion: sesionAjax
-                });
-                return;
-            }
-
-            if (sesionSeleccion.tipo === 'archivos') {
-                const archivoElegido = sesionSeleccion.files?.[numero - 1];
-                if (!archivoElegido) {
-                    await m.react('✖️');
-                    return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.files.length}*.`);
-                }
-
-                await ejecutarDescargaArchivo(m, conn, {
-                    item: archivoElegido,
-                    cookieHeader: sesionSeleccion.sesion?.cookieHeader || ''
-                });
-                return;
-            }
-        } catch (err) {
-            await m.react('✖️');
-            return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
         }
         return;
     }
 
     const comandoReal = /^\d{1,4}$/.test(String(command || '')) ? 'tb' : (command || 'tb');
-    const url = extraerLinkTerabox(rawText);
     if (!url) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
@@ -596,6 +598,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 handler.command = ['terabox', 'tb'];
 handler.customPrefix = /^\d{1,4}$/;
 handler.tags = ['downloader'];
-handler.help = ['terabox'];
+handler.help = ['terabox <enlace>'];
+handler.exp = 0;
 
 export default handler;
