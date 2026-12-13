@@ -9,9 +9,14 @@ const BASE_URL = 'https://teraboxdownloaders.com';
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
 const tmpDir = path.join(process.cwd(), 'tmp');
-if (!fs.existsSync(tmpDir)) {
-    fs.mkdirSync(tmpDir, { recursive: true });
+
+function asegurarTmpDir() {
+    if (!fs.existsSync(tmpDir)) {
+        fs.mkdirSync(tmpDir, { recursive: true });
+    }
 }
+
+asegurarTmpDir();
 
 function esLinkTerabox(url) {
     return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\//i.test(String(url || '').trim());
@@ -169,6 +174,8 @@ async function consultarTeraBoxDownloaders(teraboxUrl) {
 }
 
 async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
+    asegurarTmpDir();
+
     const res = await axios.get(downloadUrl, {
         responseType: 'stream',
         headers: {
@@ -181,22 +188,36 @@ async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
         timeout: 300000
     });
 
+    if (!res?.data) {
+        throw new Error('El servidor no devolvió flujo de datos para descargar.');
+    }
+
     const contentType = String(res.headers['content-type'] || '').toLowerCase();
     if (contentType.includes('text/html')) {
-        throw new Error('El enlace devolvió HTML en lugar de un archivo de video.');
+        throw new Error('El enlace devolvió HTML en lugar de un archivo de video (posible bloqueo o enlace expirado).');
     }
 
     const writer = fs.createWriteStream(outFile);
     await new Promise((resolve, reject) => {
         res.data.pipe(writer);
         writer.on('finish', resolve);
-        writer.on('error', reject);
-        res.data.on('error', reject);
+        writer.on('error', (err) => {
+            writer.destroy();
+            reject(err);
+        });
+        res.data.on('error', (err) => {
+            writer.destroy();
+            reject(err);
+        });
     });
+
+    if (!fs.existsSync(outFile)) {
+        throw new Error('No se pudo crear el archivo temporal en disco.');
+    }
 
     const st = fs.statSync(outFile);
     if (st.size < 100000) {
-        throw new Error(`Archivo demasiado pequeño (${st.size} bytes), posible bloqueo o enlace inválido.`);
+        throw new Error(`Archivo demasiado pequeño (${st.size} bytes), posible bloqueo o descarga incompleta.`);
     }
 }
 
@@ -205,6 +226,7 @@ async function resolverYDescargarTerabox(teraboxUrl) {
         throw new Error('Ingresa un enlace válido de TeraBox (terabox.com, 1024tera.com, 1024terabox.com, etc.).');
     }
 
+    asegurarTmpDir();
     const info = await consultarTeraBoxDownloaders(teraboxUrl);
 
     if (info.sizeBytes > 0 && info.sizeBytes >= MAX_SIZE_BYTES) {
@@ -221,11 +243,11 @@ async function resolverYDescargarTerabox(teraboxUrl) {
             throw new Error('El archivo descargado supera el límite de 1024 MB.');
         }
 
-        const tempCopy = path.join(os.tmpdir(), path.basename(outFile));
-        fs.copyFileSync(outFile, tempCopy);
+        const osTmpCopy = path.join(os.tmpdir(), path.basename(outFile));
+        fs.copyFileSync(outFile, osTmpCopy);
 
         return {
-            filePath: tempCopy,
+            filePath: osTmpCopy,
             fileName: info.fileName,
             sizeText: info.sizeText,
             mimetype: 'video/mp4'
