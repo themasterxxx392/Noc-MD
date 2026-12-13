@@ -7,6 +7,10 @@ const MAX_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB por archivo
 const BASE_URL = 'https://teraboxdownloaders.com';
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
+const SESION_TTL_MS = 10 * 60 * 1000; // 10 minutos
+const MAX_SESIONES = 200;
+const sesionesTerabox = globalThis.__teraboxSessionsMap = globalThis.__teraboxSessionsMap || new Map();
+
 const tmpDir = path.join(process.cwd(), 'tmp');
 
 const MIMETYPES = {
@@ -32,6 +36,70 @@ function asegurarTmpDir() {
 
 asegurarTmpDir();
 
+function limpiarSesionesExpiradas() {
+    const ahora = Date.now();
+    for (const [id, sesion] of sesionesTerabox.entries()) {
+        if (!sesion || ahora - sesion.creadoEn > SESION_TTL_MS) {
+            sesionesTerabox.delete(id);
+        }
+    }
+    while (sesionesTerabox.size > MAX_SESIONES) {
+        const primeraClave = sesionesTerabox.keys().next().value;
+        if (!primeraClave) break;
+        sesionesTerabox.delete(primeraClave);
+    }
+}
+
+function guardarSesion(mensajeEnviado, datos) {
+    limpiarSesionesExpiradas();
+    const msgId = mensajeEnviado?.key?.id || mensajeEnviado?.id || mensajeEnviado?.stanzaId;
+    if (!msgId) return null;
+
+    const entrada = {
+        ...datos,
+        msgId,
+        creadoEn: Date.now()
+    };
+    sesionesTerabox.set(msgId, entrada);
+    return entrada;
+}
+
+function obtenerStanzaIdCitado(m) {
+    return (
+        m?.quoted?.key?.id ||
+        m?.quoted?.id ||
+        m?.quoted?.stanzaId ||
+        m?.msg?.contextInfo?.stanzaId ||
+        m?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
+        null
+    );
+}
+
+function buscarSesion(m, tipoEsperado = null) {
+    limpiarSesionesExpiradas();
+    const stanzaId = obtenerStanzaIdCitado(m);
+
+    if (stanzaId && sesionesTerabox.has(stanzaId)) {
+        const sesion = sesionesTerabox.get(stanzaId);
+        if (!tipoEsperado || sesion.tipo === tipoEsperado) {
+            return sesion;
+        }
+    }
+
+    if (!m?.quoted) return null;
+
+    let candidata = null;
+    for (const sesion of sesionesTerabox.values()) {
+        if (sesion.chat !== m.chat || sesion.usuario !== m.sender) continue;
+        if (tipoEsperado && sesion.tipo !== tipoEsperado) continue;
+        if (!candidata || sesion.creadoEn > candidata.creadoEn) {
+            candidata = sesion;
+        }
+    }
+
+    return candidata;
+}
+
 function esLinkTerabox(url) {
     return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i.test(String(url || '').trim());
 }
@@ -39,16 +107,6 @@ function esLinkTerabox(url) {
 function extraerLinkTerabox(texto) {
     const match = String(texto || '').match(/https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i);
     return match ? match[0].trim() : '';
-}
-
-function obtenerTextoCitado(m) {
-    return (
-        m?.quoted?.text ||
-        m?.quoted?.body ||
-        m?.quoted?.msg?.extendedTextMessage?.text ||
-        m?.quoted?.msg?.conversation ||
-        ''
-    );
 }
 
 function limpiarNombre(nombre) {
@@ -358,124 +416,81 @@ async function descargarItemSeleccionado(item, cookieHeader) {
     }
 }
 
-function parsearEntradaUsuario(rawText, quotedText) {
-    const partes = String(rawText || '').trim().split(/\s+/).filter(Boolean);
-    let url = '';
-    const numeros = [];
+async function enviarListaCarpetas(m, conn, { url, folders, sesion }) {
+    await m.react('📁');
+    const listaCarpetas = folders
+        .map((f, i) => `*${i + 1}.* 📁 \`${f.name}\``)
+        .join('\n');
 
-    for (const p of partes) {
-        if (!url && esLinkTerabox(p)) {
-            url = p;
-        } else if (/^\d+$/.test(p)) {
-            numeros.push(parseInt(p, 10));
-        }
-    }
+    const enviado = await conn.reply(
+        m.chat,
+        `📁 *Carpetas encontradas (${folders.length}):*\n\n${listaCarpetas}\n\n` +
+        `Responde a este mensaje con el *número* de la carpeta que quieres abrir.`,
+        m
+    );
 
-    if (!url && quotedText) {
-        url = extraerLinkTerabox(quotedText);
-        const rutaMatch = String(quotedText).match(/\[ruta:([^\]]+)\]/i);
-        if (rutaMatch?.[1]) {
-            const rutaNumeros = rutaMatch[1]
-                .split(',')
-                .map(n => parseInt(n.trim(), 10))
-                .filter(n => !Number.isNaN(n) && n > 0);
-            return { url, numeros: [...rutaNumeros, ...numeros] };
-        }
-    }
-
-    return { url, numeros };
+    guardarSesion(enviado, {
+        tipo: 'carpetas',
+        chat: m.chat,
+        usuario: m.sender,
+        url,
+        folders,
+        sesion
+    });
 }
 
-let handler = async (m, { conn, text, usedPrefix, command }) => {
-    const prefijo = usedPrefix || '.';
-    const rawInput = String(text || '').trim();
-    const quotedText = obtenerTextoCitado(m);
+async function enviarListaArchivos(m, conn, { url, files, sesion }) {
+    await m.react('📂');
+    const listaArchivos = files
+        .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
+        .join('\n');
 
-    if (!rawInput && !extraerLinkTerabox(quotedText)) {
-        return m.reply(
-            `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Uso: *${prefijo}${command} <enlace>*\n` +
-            `• Para elegir de una lista: *responde al mensaje con el número*`
-        );
+    const enviado = await conn.reply(
+        m.chat,
+        `📂 *Archivos disponibles (${files.length}):*\n\n${listaArchivos}\n\n` +
+        `Responde a este mensaje con el *número* del archivo que quieres descargar.`,
+        m
+    );
+
+    guardarSesion(enviado, {
+        tipo: 'archivos',
+        chat: m.chat,
+        usuario: m.sender,
+        url,
+        files,
+        sesion
+    });
+}
+
+async function procesarExploracion(m, conn, { url, files, folders, sesion }) {
+    if (folders.length > 0 && files.length === 0) {
+        await enviarListaCarpetas(m, conn, { url, folders, sesion });
+        return;
     }
 
-    const { url, numeros } = parsearEntradaUsuario(rawInput, quotedText);
-    if (!url) {
-        return m.reply('⚠️ Ingresa o responde a un mensaje con un enlace válido de TeraBox.');
+    if (!files.length) {
+        throw new Error('No se encontraron archivos descargables en la carpeta.');
     }
 
-    await m.react('🕒');
+    if (files.length > 1) {
+        await enviarListaArchivos(m, conn, { url, files, sesion });
+        return;
+    }
+
+    await ejecutarDescargaArchivo(m, conn, { item: files[0], cookieHeader: sesion.cookieHeader });
+}
+
+async function ejecutarDescargaArchivo(m, conn, { item, cookieHeader }) {
     let result = null;
-
     try {
-        const sesion = await iniciarSesionAjax();
-        let { files, folders } = await consultarRaizOEnlace(url, sesion);
-
-        const rutaRecorrida = [];
-        let numIdx = 0;
-
-        while (folders.length > 0 && files.length === 0) {
-            const idxCarpeta = numeros[numIdx];
-            if (!idxCarpeta) {
-                await m.react('📁');
-                const listaCarpetas = folders
-                    .map((f, i) => `*${i + 1}.* 📁 \`${f.name}\``)
-                    .join('\n');
-
-                const tagRuta = rutaRecorrida.length ? `\n[ruta:${rutaRecorrida.join(',')}]` : '';
-
-                return m.reply(
-                    `📁 *Carpetas encontradas (${folders.length}):*\n\n${listaCarpetas}\n\n` +
-                    `Responde a este mensaje con el *número* de la carpeta que quieres abrir.${tagRuta}\n${url}`
-                );
-            }
-
-            const carpetaElegida = folders[idxCarpeta - 1];
-            if (!carpetaElegida) {
-                await m.react('✖️');
-                return m.reply(`⚠️ Número de carpeta fuera de rango. Hay *${folders.length}* carpeta(s).`);
-            }
-
-            rutaRecorrida.push(idxCarpeta);
-            numIdx++;
-            const sub = await explorarCarpeta(url, carpetaElegida.dir, sesion, 1);
-            files = sub.files;
-            folders = sub.folders;
-        }
-
-        if (!files.length) {
-            throw new Error('No se encontraron archivos descargables en la carpeta.');
-        }
-
-        const idxArchivo = numeros[numIdx];
-        if (files.length > 1 && !idxArchivo) {
-            await m.react('📂');
-            const listaArchivos = files
-                .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
-                .join('\n');
-
-            const tagRuta = rutaRecorrida.length ? `\n[ruta:${rutaRecorrida.join(',')}]` : '';
-
-            return m.reply(
-                `📂 *Archivos disponibles (${files.length}):*\n\n${listaArchivos}\n\n` +
-                `Responde a este mensaje con el *número* del archivo que quieres descargar.${tagRuta}\n${url}`
-            );
-        }
-
-        const elegido = idxArchivo ? files[idxArchivo - 1] : files[0];
-        if (!elegido) {
-            await m.react('✖️');
-            return m.reply(`⚠️ Número de archivo fuera de rango. Hay *${files.length}* archivo(s).`);
-        }
-
-        const displayName = elegido.name.replace(/\.[a-z0-9]{2,5}$/i, '');
+        const displayName = item.name.replace(/\.[a-z0-9]{2,5}$/i, '');
         await conn.reply(
             m.chat,
-            `📦 Descargando: \`${displayName}\`${elegido.sizeText ? ` (*${elegido.sizeText}*)` : ''}`,
+            `📦 Descargando: \`${displayName}\`${item.sizeText ? ` (*${item.sizeText}*)` : ''}`,
             m
         );
 
-        result = await descargarItemSeleccionado(elegido, sesion.cookieHeader);
+        result = await descargarItemSeleccionado(item, cookieHeader);
 
         await conn.sendMessage(m.chat, {
             document: { url: result.filePath },
@@ -484,19 +499,105 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
         }, { quoted: m });
 
         await m.react('✔️');
-    } catch (err) {
-        await m.react('✖️');
-        return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
     } finally {
         if (result?.filePath) {
             fs.promises.unlink(result.filePath).catch(() => {});
         }
     }
+}
+
+let handler = async (m, { conn, text, usedPrefix, command }) => {
+    const prefijo = usedPrefix || '.';
+    const rawText = String(text || '').trim();
+    const esSeleccionNumerica = !command && /^\d{1,4}$/.test(rawText);
+
+    if (esSeleccionNumerica) {
+        if (!m?.quoted) return;
+
+        const sesionSeleccion = buscarSesion(m);
+        if (!sesionSeleccion) {
+            return;
+        }
+
+        if (sesionSeleccion.usuario && sesionSeleccion.usuario !== m.sender) {
+            return m.reply('⚠️ Solo el usuario que inició esta búsqueda puede elegir una opción.');
+        }
+
+        const numero = parseInt(rawText, 10);
+        await m.react('🕒');
+
+        try {
+            if (sesionSeleccion.tipo === 'carpetas') {
+                const carpetaElegida = sesionSeleccion.folders?.[numero - 1];
+                if (!carpetaElegida) {
+                    await m.react('✖️');
+                    return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.folders.length}*.`);
+                }
+
+                const sesionAjax = sesionSeleccion.sesion || await iniciarSesionAjax();
+                const sub = await explorarCarpeta(sesionSeleccion.url, carpetaElegida.dir, sesionAjax, 1);
+                await procesarExploracion(m, conn, {
+                    url: sesionSeleccion.url,
+                    files: sub.files,
+                    folders: sub.folders,
+                    sesion: sesionAjax
+                });
+                return;
+            }
+
+            if (sesionSeleccion.tipo === 'archivos') {
+                const archivoElegido = sesionSeleccion.files?.[numero - 1];
+                if (!archivoElegido) {
+                    await m.react('✖️');
+                    return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.files.length}*.`);
+                }
+
+                await ejecutarDescargaArchivo(m, conn, {
+                    item: archivoElegido,
+                    cookieHeader: sesionSeleccion.sesion?.cookieHeader || ''
+                });
+                return;
+            }
+        } catch (err) {
+            await m.react('✖️');
+            return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
+        }
+        return;
+    }
+
+    const url = extraerLinkTerabox(rawText);
+    if (!url) {
+        return m.reply(
+            `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
+            `• Uso: *${prefijo}${command || 'tb'} <enlace>*\n` +
+            `• Para elegir de una lista: *responde al mensaje con el número*`
+        );
+    }
+
+    if (!esLinkTerabox(url)) {
+        return m.reply('⚠️ Ingresa un enlace válido de TeraBox (`terabox.com`, `terabox.app`, `1024tera.com`, etc.).');
+    }
+
+    await m.react('🕒');
+
+    try {
+        const sesionAjax = await iniciarSesionAjax();
+        const raiz = await consultarRaizOEnlace(url, sesionAjax);
+        await procesarExploracion(m, conn, {
+            url,
+            files: raiz.files,
+            folders: raiz.folders,
+            sesion: sesionAjax
+        });
+    } catch (err) {
+        await m.react('✖️');
+        return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
+    }
 };
 
 handler.command = ['terabox', 'tb'];
+handler.customPrefix = /^\d{1,4}$/;
 handler.tags = ['downloader'];
 handler.help = ['terabox'];
-handler.exp = 0;
 
 export default handler;
