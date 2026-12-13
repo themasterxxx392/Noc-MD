@@ -1,6 +1,5 @@
 import axios from 'axios';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36';
@@ -11,9 +10,7 @@ const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 const tmpDir = path.join(process.cwd(), 'tmp');
 
 function asegurarTmpDir() {
-    if (!fs.existsSync(tmpDir)) {
-        fs.mkdirSync(tmpDir, { recursive: true });
-    }
+    fs.mkdirSync(tmpDir, { recursive: true });
 }
 
 asegurarTmpDir();
@@ -238,22 +235,24 @@ async function resolverYDescargarTerabox(teraboxUrl) {
     try {
         await descargarArchivoATmp(info.downloadUrl, outFile, info.cookieHeader);
 
+        if (!fs.existsSync(outFile)) {
+            throw new Error('El archivo temporal desapareció antes de leer su tamaño.');
+        }
+
         const stats = fs.statSync(outFile);
         if (stats.size >= MAX_SIZE_BYTES) {
             throw new Error('El archivo descargado supera el límite de 1024 MB.');
         }
 
-        const osTmpCopy = path.join(os.tmpdir(), path.basename(outFile));
-        fs.copyFileSync(outFile, osTmpCopy);
-
         return {
-            filePath: osTmpCopy,
+            filePath: outFile,
             fileName: info.fileName,
             sizeText: info.sizeText,
             mimetype: 'video/mp4'
         };
-    } finally {
+    } catch (err) {
         fs.promises.unlink(outFile).catch(() => {});
+        throw err;
     }
 }
 
