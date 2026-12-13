@@ -283,8 +283,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     if (!rawInput) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Archivo/carpeta: *${prefijo}${command} <url>*\n` +
-            `• Elegir archivo de carpeta: *${prefijo}${command} <url> <número>*`
+            `• Descargar: *${prefijo}${command} <enlace>*\n` +
+            `• Elegir de carpeta: *${prefijo}${command} <enlace> <número>*`
         );
     }
 
@@ -307,7 +307,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
             return m.reply(
                 `📂 *Carpeta detectada (${archivos.length} archivos):*\n\n${lista}\n\n` +
-                `Responde o escribe:\n*${prefijo}${command} ${url} 1*`
+                `Escribe *${prefijo}${command} <enlace> <número>* para descargar uno (ej. número *1*).`
             );
         }
 
@@ -317,14 +317,14 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return m.reply(`⚠️ Número fuera de rango. La carpeta tiene *${archivos.length}* archivo(s).`);
         }
 
-        result = await descargarItemSeleccionado(elegido, cookieHeader);
-        const displayName = result.fileName.replace(/\.mp4$/i, '');
-
+        const displayName = elegido.name.replace(/\.mp4$/i, '');
         await conn.reply(
             m.chat,
-            `📦 Descargando: \`${displayName}\`${result.sizeText ? ` (*${result.sizeText}*)` : ''}`,
+            `📦 Descargando: \`${displayName}\`${elegido.sizeText ? ` (*${elegido.sizeText}*)` : ''}`,
             m
         );
+
+        result = await descargarItemSeleccionado(elegido, cookieHeader);
 
         await conn.sendMessage(m.chat, {
             document: { url: result.filePath },
@@ -345,7 +345,6 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox <url> [nº]'];
-handler.exp = 0;
+handler.help = ['terabox];
 
 export default handler;
