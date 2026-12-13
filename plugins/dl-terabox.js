@@ -52,8 +52,7 @@ function limpiarSesionesExpiradas() {
 
 function guardarSesion(mensajeEnviado, datos) {
     limpiarSesionesExpiradas();
-    const msgId = mensajeEnviado?.key?.id || mensajeEnviado?.id || mensajeEnviado?.stanzaId;
-    if (!msgId) return null;
+    const msgId = mensajeEnviado?.key?.id || mensajeEnviado?.id || mensajeEnviado?.stanzaId || `fallback_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     const entrada = {
         ...datos,
@@ -509,11 +508,9 @@ async function ejecutarDescargaArchivo(m, conn, { item, cookieHeader }) {
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     const prefijo = usedPrefix || '.';
     const rawText = String(text || '').trim();
-    const esSeleccionNumerica = !command && /^\d{1,4}$/.test(rawText);
+    const esSeleccionNumerica = /^\d{1,4}$/.test(rawText) && Boolean(m?.quoted);
 
     if (esSeleccionNumerica) {
-        if (!m?.quoted) return;
-
         const sesionSeleccion = buscarSesion(m);
         if (!sesionSeleccion) {
             return;
@@ -565,11 +562,12 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
         return;
     }
 
+    const comandoReal = /^\d{1,4}$/.test(String(command || '')) ? 'tb' : (command || 'tb');
     const url = extraerLinkTerabox(rawText);
     if (!url) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Uso: *${prefijo}${command || 'tb'} <enlace>*\n` +
+            `• Uso: *${prefijo}${comandoReal} <enlace>*\n` +
             `• Para elegir de una lista: *responde al mensaje con el número*`
         );
     }
