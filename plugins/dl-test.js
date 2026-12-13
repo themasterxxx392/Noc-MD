@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36';
-const MAX_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
+const MAX_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB por archivo
 const BASE_URL = 'https://teraboxdownloaders.com';
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
@@ -16,7 +16,7 @@ function asegurarTmpDir() {
 asegurarTmpDir();
 
 function esLinkTerabox(url) {
-    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\//i.test(String(url || '').trim());
+    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\//i.test(String(url || '').trim());
 }
 
 function limpiarNombre(nombre) {
@@ -52,17 +52,8 @@ function extraerNonceYCookies(html, setCookieHeader) {
     return { nonce, cookieHeader };
 }
 
-function buscarDatosVideoEnObjeto(obj, depth = 0) {
-    if (!obj || typeof obj !== 'object' || depth > 5) return null;
-
-    if (Array.isArray(obj)) {
-        for (const item of obj) {
-            const found = buscarDatosVideoEnObjeto(item, depth + 1);
-            if (found?.url) return found;
-        }
-        return null;
-    }
-
+function extraerUrlCandidata(obj) {
+    if (!obj || typeof obj !== 'object') return '';
     const candidatosUrl = [
         obj.download_url,
         obj.direct_link,
@@ -75,27 +66,54 @@ function buscarDatosVideoEnObjeto(obj, depth = 0) {
         obj.file_url
     ];
 
-    const urlEncontrada = candidatosUrl.find(
-        v => typeof v === 'string' && /^https?:\/\//i.test(v.trim()) && !v.includes('terabox.com/wap/share') && !v.includes('1024tera')
+    const found = candidatosUrl.find(
+        v => typeof v === 'string' &&
+            /^https?:\/\//i.test(v.trim()) &&
+            !/terabox\.(?:com|app)\/wap\/share/i.test(v) &&
+            !/1024terabox\.com\/s\//i.test(v)
     );
 
-    if (urlEncontrada) {
-        return {
-            url: urlEncontrada.trim(),
-            name: obj.file_name || obj.filename || obj.name || obj.title || obj.server_filename || 'terabox_video.mp4',
-            sizeText: obj.file_size || obj.size || '',
-            sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
-        };
+    return found ? found.trim() : '';
+}
+
+function recolectarArchivosEnObjeto(obj, out = [], depth = 0) {
+    if (!obj || typeof obj !== 'object' || depth > 6) return out;
+
+    if (Array.isArray(obj)) {
+        for (const item of obj) {
+            recolectarArchivosEnObjeto(item, out, depth + 1);
+        }
+        return out;
+    }
+
+    const urlEncontrada = extraerUrlCandidata(obj);
+    const posibleNombre = obj.file_name || obj.filename || obj.server_filename || obj.title || obj.name;
+    const esCarpeta = String(obj.isdir || obj.is_dir || '').toLowerCase() === '1' ||
+        String(obj.isdir || obj.is_dir || '').toLowerCase() === 'true';
+
+    if (urlEncontrada && !esCarpeta) {
+        const yaExiste = out.some(x => x.url === urlEncontrada);
+        if (!yaExiste) {
+            let fileName = limpiarNombre(posibleNombre || 'terabox_video.mp4');
+            if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) {
+                fileName = `${fileName}.mp4`;
+            }
+            out.push({
+                url: urlEncontrada,
+                name: fileName,
+                sizeText: obj.file_size || obj.size ? String(obj.file_size || obj.size) : '',
+                sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
+            });
+        }
     }
 
     for (const val of Object.values(obj)) {
         if (val && typeof val === 'object') {
-            const found = buscarDatosVideoEnObjeto(val, depth + 1);
-            if (found?.url) return found;
+            recolectarArchivosEnObjeto(val, out, depth + 1);
         }
     }
 
-    return null;
+    return out;
 }
 
 async function consultarTeraBoxDownloaders(teraboxUrl) {
@@ -140,7 +158,7 @@ async function consultarTeraBoxDownloaders(teraboxUrl) {
 
     const { data } = await axios.post(AJAX_URL, fetchParams.toString(), {
         headers: headersAjax,
-        timeout: 45000
+        timeout: 60000
     });
 
     if (!data || data.success === false) {
@@ -150,22 +168,14 @@ async function consultarTeraBoxDownloaders(teraboxUrl) {
         throw new Error(errMsg);
     }
 
-    const parsed = buscarDatosVideoEnObjeto(data);
-    if (!parsed?.url) {
+    const archivos = recolectarArchivosEnObjeto(data);
+    if (!archivos.length) {
         const keysPreview = typeof data === 'object' ? Object.keys(data).join(', ') : String(data).slice(0, 120);
-        throw new Error(`No se encontró enlace de descarga en la respuesta (claves: ${keysPreview}).`);
-    }
-
-    let fileName = limpiarNombre(parsed.name);
-    if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) {
-        fileName = `${fileName}.mp4`;
+        throw new Error(`No se encontraron archivos descargables en la respuesta (claves: ${keysPreview}).`);
     }
 
     return {
-        downloadUrl: parsed.url,
-        fileName,
-        sizeText: parsed.sizeText ? String(parsed.sizeText) : '',
-        sizeBytes: parsed.sizeBytes,
+        archivos,
         cookieHeader
     };
 }
@@ -218,22 +228,16 @@ async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
     }
 }
 
-async function resolverYDescargarTerabox(teraboxUrl) {
-    if (!esLinkTerabox(teraboxUrl)) {
-        throw new Error('Ingresa un enlace válido de TeraBox (terabox.com, 1024tera.com, 1024terabox.com, etc.).');
+async function descargarItemSeleccionado(item, cookieHeader) {
+    if (item.sizeBytes > 0 && item.sizeBytes >= MAX_SIZE_BYTES) {
+        throw new Error(`El archivo supera el límite de 1024 MB${item.sizeText ? ` (${item.sizeText})` : ''}.`);
     }
 
     asegurarTmpDir();
-    const info = await consultarTeraBoxDownloaders(teraboxUrl);
-
-    if (info.sizeBytes > 0 && info.sizeBytes >= MAX_SIZE_BYTES) {
-        throw new Error(`El archivo supera el límite de 1024 MB${info.sizeText ? ` (${info.sizeText})` : ''}.`);
-    }
-
     const outFile = path.join(tmpDir, `tbdl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`);
 
     try {
-        await descargarArchivoATmp(info.downloadUrl, outFile, info.cookieHeader);
+        await descargarArchivoATmp(item.url, outFile, cookieHeader);
 
         if (!fs.existsSync(outFile)) {
             throw new Error('El archivo temporal desapareció antes de leer su tamaño.');
@@ -246,8 +250,8 @@ async function resolverYDescargarTerabox(teraboxUrl) {
 
         return {
             filePath: outFile,
-            fileName: info.fileName,
-            sizeText: info.sizeText,
+            fileName: item.name,
+            sizeText: item.sizeText,
             mimetype: 'video/mp4'
         };
     } catch (err) {
@@ -256,19 +260,64 @@ async function resolverYDescargarTerabox(teraboxUrl) {
     }
 }
 
+function parsearEntradaUsuario(rawText) {
+    const partes = String(rawText || '').trim().split(/\s+/).filter(Boolean);
+    let url = '';
+    let indice = null;
+
+    for (const p of partes) {
+        if (!url && esLinkTerabox(p)) {
+            url = p;
+        } else if (/^\d+$/.test(p) && indice === null) {
+            indice = parseInt(p, 10);
+        }
+    }
+
+    return { url, indice };
+}
+
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     const prefijo = usedPrefix || '.';
-    const url = (text || m.quoted?.text || '').trim();
+    const rawInput = (text || m.quoted?.text || '').trim();
 
+    if (!rawInput) {
+        return m.reply(
+            `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
+            `• Archivo/carpeta: *${prefijo}${command} <url>*\n` +
+            `• Elegir archivo de carpeta: *${prefijo}${command} <url> <número>*`
+        );
+    }
+
+    const { url, indice } = parsearEntradaUsuario(rawInput);
     if (!url) {
-        return m.reply(`📦 *Pega un enlace de TeraBox.*\nEjemplo: *${prefijo}${command} https://www.terabox.com/wap/share/filelist?surl=...*`);
+        return m.reply('⚠️ Ingresa un enlace válido de TeraBox (`terabox.com`, `terabox.app`, `1024tera.com`, etc.).');
     }
 
     await m.react('🕒');
     let result = null;
 
     try {
-        result = await resolverYDescargarTerabox(url);
+        const { archivos, cookieHeader } = await consultarTeraBoxDownloaders(url);
+
+        if (archivos.length > 1 && !indice) {
+            await m.react('📂');
+            const lista = archivos
+                .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
+                .join('\n');
+
+            return m.reply(
+                `📂 *Carpeta detectada (${archivos.length} archivos):*\n\n${lista}\n\n` +
+                `Responde o escribe:\n*${prefijo}${command} ${url} 1*`
+            );
+        }
+
+        const elegido = indice ? archivos[indice - 1] : archivos[0];
+        if (!elegido) {
+            await m.react('✖️');
+            return m.reply(`⚠️ Número fuera de rango. La carpeta tiene *${archivos.length}* archivo(s).`);
+        }
+
+        result = await descargarItemSeleccionado(elegido, cookieHeader);
         const displayName = result.fileName.replace(/\.mp4$/i, '');
 
         await conn.reply(
@@ -296,7 +345,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox <url>'];
+handler.help = ['terabox <url> [nº]'];
 handler.exp = 0;
 
 export default handler;
