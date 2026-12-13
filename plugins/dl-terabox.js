@@ -116,30 +116,38 @@ function extraerUrlCandidata(obj) {
     return found ? found.trim() : '';
 }
 
-function recolectarArchivosEnObjeto(obj, out = [], depth = 0) {
-    if (!obj || typeof obj !== 'object' || depth > 6) return out;
+function esObjetoCarpeta(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    const flag = String(obj.isdir ?? obj.is_dir ?? obj.isFolder ?? obj.type ?? '').toLowerCase();
+    if (['1', 'true', 'dir', 'folder'].includes(flag)) return true;
+    if (!extraerUrlCandidata(obj) && (obj.dir || obj.path) && (obj.name || obj.title || obj.server_filename)) {
+        return true;
+    }
+    return false;
+}
+
+function recolectarElementosEnObjeto(obj, outFiles = [], outFolders = [], depth = 0) {
+    if (!obj || typeof obj !== 'object' || depth > 7) return { files: outFiles, folders: outFolders };
 
     if (Array.isArray(obj)) {
         for (const item of obj) {
-            recolectarArchivosEnObjeto(item, out, depth + 1);
+            recolectarElementosEnObjeto(item, outFiles, outFolders, depth + 1);
         }
-        return out;
+        return { files: outFiles, folders: outFolders };
     }
 
     const urlEncontrada = extraerUrlCandidata(obj);
     const posibleNombre = obj.file_name || obj.filename || obj.server_filename || obj.title || obj.name;
-    const esCarpeta = String(obj.isdir || obj.is_dir || '').toLowerCase() === '1' ||
-        String(obj.isdir || obj.is_dir || '').toLowerCase() === 'true';
 
-    if (urlEncontrada && !esCarpeta) {
-        const yaExiste = out.some(x => x.url === urlEncontrada);
+    if (urlEncontrada && !esObjetoCarpeta(obj)) {
+        const yaExiste = outFiles.some(x => x.url === urlEncontrada);
         if (!yaExiste) {
             let fileName = limpiarNombre(posibleNombre || 'terabox_archivo');
             const { ext, mime } = obtenerExtensionYMime(fileName, urlEncontrada);
             if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) {
                 fileName = `${fileName}${ext}`;
             }
-            out.push({
+            outFiles.push({
                 url: urlEncontrada,
                 name: fileName,
                 ext,
@@ -148,18 +156,30 @@ function recolectarArchivosEnObjeto(obj, out = [], depth = 0) {
                 sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
             });
         }
+    } else if (esObjetoCarpeta(obj)) {
+        const dirRuta = String(obj.dir || obj.path || obj.full_path || obj.name || '').trim();
+        const nombreCarpeta = limpiarNombre(posibleNombre || dirRuta || 'Carpeta');
+        if (dirRuta || nombreCarpeta) {
+            const yaEsta = outFolders.some(f => f.name === nombreCarpeta && f.dir === dirRuta);
+            if (!yaEsta) {
+                outFolders.push({
+                    name: nombreCarpeta,
+                    dir: dirRuta || `/${nombreCarpeta}`
+                });
+            }
+        }
     }
 
     for (const val of Object.values(obj)) {
         if (val && typeof val === 'object') {
-            recolectarArchivosEnObjeto(val, out, depth + 1);
+            recolectarElementosEnObjeto(val, outFiles, outFolders, depth + 1);
         }
     }
 
-    return out;
+    return { files: outFiles, folders: outFolders };
 }
 
-async function consultarTeraBoxDownloaders(teraboxUrl) {
+async function iniciarSesionAjax() {
     const pageRes = await axios.get(`${BASE_URL}/`, {
         headers: {
             'User-Agent': UA,
@@ -183,24 +203,28 @@ async function consultarTeraBoxDownloaders(teraboxUrl) {
         ...(cookieHeader ? { 'Cookie': cookieHeader } : {})
     };
 
+    return { nonce, headersAjax, cookieHeader };
+}
+
+async function consultarRaizOEnlace(teraboxUrl, sesion) {
     const logParams = new URLSearchParams({
         action: 'terabox_log_input',
-        nonce,
+        nonce: sesion.nonce,
         text: teraboxUrl
     });
     await axios.post(AJAX_URL, logParams.toString(), {
-        headers: headersAjax,
+        headers: sesion.headersAjax,
         timeout: 15000
     }).catch(() => {});
 
     const fetchParams = new URLSearchParams({
         action: 'terabox_fetch',
-        nonce,
+        nonce: sesion.nonce,
         url: teraboxUrl
     });
 
     const { data } = await axios.post(AJAX_URL, fetchParams.toString(), {
-        headers: headersAjax,
+        headers: sesion.headersAjax,
         timeout: 60000
     });
 
@@ -211,16 +235,31 @@ async function consultarTeraBoxDownloaders(teraboxUrl) {
         throw new Error(errMsg);
     }
 
-    const archivos = recolectarArchivosEnObjeto(data);
-    if (!archivos.length) {
-        const keysPreview = typeof data === 'object' ? Object.keys(data).join(', ') : String(data).slice(0, 120);
-        throw new Error(`No se encontraron archivos descargables en la respuesta (claves: ${keysPreview}).`);
+    return recolectarElementosEnObjeto(data);
+}
+
+async function explorarCarpeta(teraboxUrl, dir, sesion, page = 1) {
+    const browseParams = new URLSearchParams({
+        action: 'terabox_browse',
+        nonce: sesion.nonce,
+        url: teraboxUrl,
+        dir: dir,
+        page: String(page)
+    });
+
+    const { data } = await axios.post(AJAX_URL, browseParams.toString(), {
+        headers: sesion.headersAjax,
+        timeout: 60000
+    });
+
+    if (!data || data.success === false) {
+        const errMsg = typeof data?.data === 'string'
+            ? data.data
+            : (data?.data?.message || data?.message || 'terabox_browse devolvió error.');
+        throw new Error(errMsg);
     }
 
-    return {
-        archivos,
-        cookieHeader
-    };
+    return recolectarElementosEnObjeto(data);
 }
 
 async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
@@ -307,17 +346,17 @@ async function descargarItemSeleccionado(item, cookieHeader) {
 function parsearEntradaUsuario(rawText) {
     const partes = String(rawText || '').trim().split(/\s+/).filter(Boolean);
     let url = '';
-    let indice = null;
+    const numeros = [];
 
     for (const p of partes) {
         if (!url && esLinkTerabox(p)) {
             url = p;
-        } else if (/^\d+$/.test(p) && indice === null) {
-            indice = parseInt(p, 10);
+        } else if (/^\d+$/.test(p)) {
+            numeros.push(parseInt(p, 10));
         }
     }
 
-    return { url, indice };
+    return { url, numeros };
 }
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
@@ -327,12 +366,12 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     if (!rawInput) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Descargar: *${prefijo}${command} <enlace>*\n` +
-            `• Elegir de carpeta: *${prefijo}${command} <enlace> <número>*`
+            `• Archivo/carpeta: *${prefijo}${command} <enlace>*\n` +
+            `• Carpeta -> archivo: *${prefijo}${command} <enlace> <nº carpeta> [nº archivo]*`
         );
     }
 
-    const { url, indice } = parsearEntradaUsuario(rawInput);
+    const { url, numeros } = parsearEntradaUsuario(rawInput);
     if (!url) {
         return m.reply('⚠️ Ingresa un enlace válido de TeraBox (`terabox.com`, `terabox.app`, `1024tera.com`, etc.).');
     }
@@ -341,24 +380,58 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     let result = null;
 
     try {
-        const { archivos, cookieHeader } = await consultarTeraBoxDownloaders(url);
+        const sesion = await iniciarSesionAjax();
+        let { files, folders } = await consultarRaizOEnlace(url, sesion);
 
-        if (archivos.length > 1 && !indice) {
+        let numIdx = 0;
+        while (folders.length > 0 && files.length === 0) {
+            const idxCarpeta = numeros[numIdx];
+            if (!idxCarpeta) {
+                await m.react('📁');
+                const listaCarpetas = folders
+                    .map((f, i) => `*${i + 1}.* 📁 \`${f.name}\``)
+                    .join('\n');
+
+                return m.reply(
+                    `📁 *Carpetas encontradas (${folders.length}):*\n\n${listaCarpetas}\n\n` +
+                    `Escribe *${prefijo}${command} <enlace> <número>* para abrir una carpeta.`
+                );
+            }
+
+            const carpetaElegida = folders[idxCarpeta - 1];
+            if (!carpetaElegida) {
+                await m.react('✖️');
+                return m.reply(`⚠️ Número de carpeta fuera de rango. Hay *${folders.length}* carpeta(s).`);
+            }
+
+            numIdx++;
+            const sub = await explorarCarpeta(url, carpetaElegida.dir, sesion, 1);
+            files = sub.files;
+            folders = sub.folders;
+        }
+
+        if (!files.length) {
+            throw new Error('No se encontraron archivos descargables en la carpeta.');
+        }
+
+        const idxArchivo = numeros[numIdx];
+        if (files.length > 1 && !idxArchivo) {
             await m.react('📂');
-            const lista = archivos
+            const listaArchivos = files
                 .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
                 .join('\n');
 
+            const prefijoNums = numeros.length ? `${numeros.join(' ')} ` : '';
             return m.reply(
-                `📂 *Carpeta detectada (${archivos.length} archivos):*\n\n${lista}\n\n` +
-                `Escribe *${prefijo}${command} <enlace> <número>* para descargar uno (ej. número *1*).`
+                `📂 *Archivos disponibles (${files.length}):*\n\n${listaArchivos}\n\n` +
+                `Escribe *${prefijo}${command} <enlace> ${prefijoNums}<número>* para descargar uno.`
             );
         }
 
-        const elegido = indice ? archivos[indice - 1] : archivos[0];
+        const elegido = idxArchivo ? files[idxArchivo - 1] : files[0];
         if (!elegido) {
             await m.react('✖️');
-            return m.reply(`⚠️ Número fuera de rango. La carpeta tiene *${archivos.length}* archivo(s).`);
+            return m.reply(`⚠️ Número de archivo fuera de rango. Hay *${files.length}* archivo(s).`);
         }
 
         const displayName = elegido.name.replace(/\.[a-z0-9]{2,5}$/i, '');
@@ -368,7 +441,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             m
         );
 
-        result = await descargarItemSeleccionado(elegido, cookieHeader);
+        result = await descargarItemSeleccionado(elegido, sesion.cookieHeader);
 
         await conn.sendMessage(m.chat, {
             document: { url: result.filePath },
@@ -389,6 +462,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox'];
+handler.help = ['terabox <enlace> [números]'];
+handler.exp = 0;
 
 export default handler;
