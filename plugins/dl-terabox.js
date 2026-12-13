@@ -389,6 +389,6 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox];
+handler.help = ['terabox'];
 
 export default handler;
