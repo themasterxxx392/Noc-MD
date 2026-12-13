@@ -9,6 +9,23 @@ const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
 const tmpDir = path.join(process.cwd(), 'tmp');
 
+const MIMETYPES = {
+    '.mp4': 'video/mp4',
+    '.mkv': 'video/x-matroska',
+    '.avi': 'video/x-msvideo',
+    '.mov': 'video/quicktime',
+    '.webm': 'video/webm',
+    '.mp3': 'audio/mpeg',
+    '.m4a': 'audio/mp4',
+    '.zip': 'application/zip',
+    '.rar': 'application/x-rar-compressed',
+    '.7z': 'application/x-7z-compressed',
+    '.tar': 'application/x-tar',
+    '.gz': 'application/gzip',
+    '.pdf': 'application/pdf',
+    '.apk': 'application/vnd.android.package-archive'
+};
+
 function asegurarTmpDir() {
     fs.mkdirSync(tmpDir, { recursive: true });
 }
@@ -20,11 +37,34 @@ function esLinkTerabox(url) {
 }
 
 function limpiarNombre(nombre) {
-    return String(nombre || 'terabox_video')
+    return String(nombre || 'terabox_archivo')
         .split('/').pop()
         .replace(/[\\/:*?"<>|]/g, '')
         .replace(/\s+/g, ' ')
-        .trim() || 'terabox_video';
+        .trim() || 'terabox_archivo';
+}
+
+function obtenerExtensionYMime(fileName, downloadUrl) {
+    let ext = path.extname(String(fileName || '')).toLowerCase();
+
+    if (!ext && downloadUrl) {
+        try {
+            const cleanPath = new URL(downloadUrl).pathname || '';
+            const urlExt = path.extname(cleanPath).toLowerCase();
+            if (/^\.[a-z0-9]{2,5}$/i.test(urlExt)) {
+                ext = urlExt;
+            }
+        } catch {
+            // ignorar URL inválida
+        }
+    }
+
+    if (!ext) {
+        ext = '.mp4';
+    }
+
+    const mime = MIMETYPES[ext] || 'application/octet-stream';
+    return { ext, mime };
 }
 
 function extraerNonceYCookies(html, setCookieHeader) {
@@ -94,13 +134,16 @@ function recolectarArchivosEnObjeto(obj, out = [], depth = 0) {
     if (urlEncontrada && !esCarpeta) {
         const yaExiste = out.some(x => x.url === urlEncontrada);
         if (!yaExiste) {
-            let fileName = limpiarNombre(posibleNombre || 'terabox_video.mp4');
+            let fileName = limpiarNombre(posibleNombre || 'terabox_archivo');
+            const { ext, mime } = obtenerExtensionYMime(fileName, urlEncontrada);
             if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) {
-                fileName = `${fileName}.mp4`;
+                fileName = `${fileName}${ext}`;
             }
             out.push({
                 url: urlEncontrada,
                 name: fileName,
+                ext,
+                mimetype: mime,
                 sizeText: obj.file_size || obj.size ? String(obj.file_size || obj.size) : '',
                 sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
             });
@@ -201,7 +244,7 @@ async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
 
     const contentType = String(res.headers['content-type'] || '').toLowerCase();
     if (contentType.includes('text/html')) {
-        throw new Error('El enlace devolvió HTML en lugar de un archivo de video (posible bloqueo o enlace expirado).');
+        throw new Error('El enlace devolvió HTML en lugar de un archivo (posible bloqueo o enlace expirado).');
     }
 
     const writer = fs.createWriteStream(outFile);
@@ -234,7 +277,8 @@ async function descargarItemSeleccionado(item, cookieHeader) {
     }
 
     asegurarTmpDir();
-    const outFile = path.join(tmpDir, `tbdl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`);
+    const ext = item.ext || '.mp4';
+    const outFile = path.join(tmpDir, `tbdl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
 
     try {
         await descargarArchivoATmp(item.url, outFile, cookieHeader);
@@ -252,7 +296,7 @@ async function descargarItemSeleccionado(item, cookieHeader) {
             filePath: outFile,
             fileName: item.name,
             sizeText: item.sizeText,
-            mimetype: 'video/mp4'
+            mimetype: item.mimetype || 'application/octet-stream'
         };
     } catch (err) {
         fs.promises.unlink(outFile).catch(() => {});
@@ -317,7 +361,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return m.reply(`⚠️ Número fuera de rango. La carpeta tiene *${archivos.length}* archivo(s).`);
         }
 
-        const displayName = elegido.name.replace(/\.mp4$/i, '');
+        const displayName = elegido.name.replace(/\.[a-z0-9]{2,5}$/i, '');
         await conn.reply(
             m.chat,
             `📦 Descargando: \`${displayName}\`${elegido.sizeText ? ` (*${elegido.sizeText}*)` : ''}`,
@@ -345,6 +389,6 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox'];
+handler.help = ['terabox];
 
 export default handler;
