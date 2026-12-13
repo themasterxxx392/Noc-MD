@@ -33,7 +33,22 @@ function asegurarTmpDir() {
 asegurarTmpDir();
 
 function esLinkTerabox(url) {
-    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\//i.test(String(url || '').trim());
+    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i.test(String(url || '').trim());
+}
+
+function extraerLinkTerabox(texto) {
+    const match = String(texto || '').match(/https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i);
+    return match ? match[0].trim() : '';
+}
+
+function obtenerTextoCitado(m) {
+    return (
+        m?.quoted?.text ||
+        m?.quoted?.body ||
+        m?.quoted?.msg?.extendedTextMessage?.text ||
+        m?.quoted?.msg?.conversation ||
+        ''
+    );
 }
 
 function limpiarNombre(nombre) {
@@ -343,7 +358,7 @@ async function descargarItemSeleccionado(item, cookieHeader) {
     }
 }
 
-function parsearEntradaUsuario(rawText) {
+function parsearEntradaUsuario(rawText, quotedText) {
     const partes = String(rawText || '').trim().split(/\s+/).filter(Boolean);
     let url = '';
     const numeros = [];
@@ -356,24 +371,37 @@ function parsearEntradaUsuario(rawText) {
         }
     }
 
+    if (!url && quotedText) {
+        url = extraerLinkTerabox(quotedText);
+        const rutaMatch = String(quotedText).match(/\[ruta:([^\]]+)\]/i);
+        if (rutaMatch?.[1]) {
+            const rutaNumeros = rutaMatch[1]
+                .split(',')
+                .map(n => parseInt(n.trim(), 10))
+                .filter(n => !Number.isNaN(n) && n > 0);
+            return { url, numeros: [...rutaNumeros, ...numeros] };
+        }
+    }
+
     return { url, numeros };
 }
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
     const prefijo = usedPrefix || '.';
-    const rawInput = (text || m.quoted?.text || '').trim();
+    const rawInput = String(text || '').trim();
+    const quotedText = obtenerTextoCitado(m);
 
-    if (!rawInput) {
+    if (!rawInput && !extraerLinkTerabox(quotedText)) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Archivo/carpeta: *${prefijo}${command} <enlace>*\n` +
-            `• Carpeta -> archivo: *${prefijo}${command} <enlace> <nº carpeta> [nº archivo]*`
+            `• Uso: *${prefijo}${command} <enlace>*\n` +
+            `• Para elegir de una lista: *responde al mensaje con el número*`
         );
     }
 
-    const { url, numeros } = parsearEntradaUsuario(rawInput);
+    const { url, numeros } = parsearEntradaUsuario(rawInput, quotedText);
     if (!url) {
-        return m.reply('⚠️ Ingresa un enlace válido de TeraBox (`terabox.com`, `terabox.app`, `1024tera.com`, etc.).');
+        return m.reply('⚠️ Ingresa o responde a un mensaje con un enlace válido de TeraBox.');
     }
 
     await m.react('🕒');
@@ -383,7 +411,9 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
         const sesion = await iniciarSesionAjax();
         let { files, folders } = await consultarRaizOEnlace(url, sesion);
 
+        const rutaRecorrida = [];
         let numIdx = 0;
+
         while (folders.length > 0 && files.length === 0) {
             const idxCarpeta = numeros[numIdx];
             if (!idxCarpeta) {
@@ -392,9 +422,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
                     .map((f, i) => `*${i + 1}.* 📁 \`${f.name}\``)
                     .join('\n');
 
+                const tagRuta = rutaRecorrida.length ? `\n[ruta:${rutaRecorrida.join(',')}]` : '';
+
                 return m.reply(
                     `📁 *Carpetas encontradas (${folders.length}):*\n\n${listaCarpetas}\n\n` +
-                    `Escribe *${prefijo}${command} <enlace> <número>* para abrir una carpeta.`
+                    `Responde a este mensaje con el *número* de la carpeta que quieres abrir.${tagRuta}\n${url}`
                 );
             }
 
@@ -404,6 +436,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
                 return m.reply(`⚠️ Número de carpeta fuera de rango. Hay *${folders.length}* carpeta(s).`);
             }
 
+            rutaRecorrida.push(idxCarpeta);
             numIdx++;
             const sub = await explorarCarpeta(url, carpetaElegida.dir, sesion, 1);
             files = sub.files;
@@ -421,10 +454,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
                 .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
                 .join('\n');
 
-            const prefijoNums = numeros.length ? `${numeros.join(' ')} ` : '';
+            const tagRuta = rutaRecorrida.length ? `\n[ruta:${rutaRecorrida.join(',')}]` : '';
+
             return m.reply(
                 `📂 *Archivos disponibles (${files.length}):*\n\n${listaArchivos}\n\n` +
-                `Escribe *${prefijo}${command} <enlace> ${prefijoNums}<número>* para descargar uno.`
+                `Responde a este mensaje con el *número* del archivo que quieres descargar.${tagRuta}\n${url}`
             );
         }
 
@@ -462,7 +496,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 handler.command = ['terabox', 'tb'];
 handler.tags = ['downloader'];
-handler.help = ['terabox <enlace> [números]'];
+handler.help = ['terabox'];
 handler.exp = 0;
 
 export default handler;
