@@ -1,15 +1,18 @@
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream/promises';
+import { lookup, extension } from 'mime-types';
 
 const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36';
 const MAX_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB por archivo
 const BASE_URL = 'https://teraboxdownloaders.com';
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
-const SESION_TTL_MS = 10 * 60 * 1000; // 10 minutos
-const MAX_SESIONES = 200;
-const sesionesTerabox = globalThis.__teraboxSessionsMap = globalThis.__teraboxSessionsMap || new Map();
+const POR_PAGINA = 40;
+const SESION_TTL_MS = 15 * 60 * 1000;
+const MAX_SESIONES = 100;
+const MARCA = 'Responde a este mensaje con el número que quieras.';
 
 const tmpDir = path.join(process.cwd(), 'tmp');
 
@@ -30,85 +33,17 @@ const MIMETYPES = {
     '.apk': 'application/vnd.android.package-archive'
 };
 
+const SESIONES = (globalThis.__teraboxSesiones = globalThis.__teraboxSesiones || new Map());
+const descargasActivas = new Set();
+
 function asegurarTmpDir() {
     fs.mkdirSync(tmpDir, { recursive: true });
 }
 
 asegurarTmpDir();
 
-function limpiarSesionesExpiradas() {
-    const ahora = Date.now();
-    for (const [id, sesion] of sesionesTerabox.entries()) {
-        if (!sesion || ahora - sesion.creadoEn > SESION_TTL_MS) {
-            sesionesTerabox.delete(id);
-        }
-    }
-    while (sesionesTerabox.size > MAX_SESIONES) {
-        const primeraClave = sesionesTerabox.keys().next().value;
-        if (!primeraClave) break;
-        sesionesTerabox.delete(primeraClave);
-    }
-}
-
-function guardarSesion(mensajeEnviado, datos) {
-    limpiarSesionesExpiradas();
-    const msgId =
-        mensajeEnviado?.key?.id ||
-        mensajeEnviado?.id ||
-        mensajeEnviado?.stanzaId ||
-        `sesion_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
-    const entrada = {
-        ...datos,
-        msgId,
-        creadoEn: Date.now()
-    };
-    sesionesTerabox.set(msgId, entrada);
-    return entrada;
-}
-
-function obtenerStanzaIdCitado(m) {
-    return (
-        m?.quoted?.key?.id ||
-        m?.quoted?.id ||
-        m?.quoted?.stanzaId ||
-        m?.msg?.contextInfo?.stanzaId ||
-        m?.message?.extendedTextMessage?.contextInfo?.stanzaId ||
-        null
-    );
-}
-
-function buscarSesion(m, tipoEsperado = null) {
-    limpiarSesionesExpiradas();
-    const stanzaId = obtenerStanzaIdCitado(m);
-
-    if (stanzaId && sesionesTerabox.has(stanzaId)) {
-        const sesion = sesionesTerabox.get(stanzaId);
-        if (!tipoEsperado || sesion.tipo === tipoEsperado) {
-            return sesion;
-        }
-    }
-
-    let candidata = null;
-    for (const sesion of sesionesTerabox.values()) {
-        if (sesion.chat !== m.chat) continue;
-        if (m.sender && sesion.usuario && sesion.usuario !== m.sender) continue;
-        if (tipoEsperado && sesion.tipo !== tipoEsperado) continue;
-        if (!candidata || sesion.creadoEn > candidata.creadoEn) {
-            candidata = sesion;
-        }
-    }
-
-    return candidata;
-}
-
 function esLinkTerabox(url) {
-    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i.test(String(url || '').trim());
-}
-
-function extraerLinkTerabox(texto) {
-    const match = String(texto || '').match(/https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\/[^\s]+/i);
-    return match ? match[0].trim() : '';
+    return /^https?:\/\/(?:[\w-]+\.)?(?:terabox\.com|terabox\.app|1024tera\.com|1024terabox\.com|teraboxapp\.com|nephobox\.com|mirrobox\.com)\//i.test(String(url || '').trim());
 }
 
 function limpiarNombre(nombre) {
@@ -119,27 +54,40 @@ function limpiarNombre(nombre) {
         .trim() || 'terabox_archivo';
 }
 
-function obtenerExtensionYMime(fileName, downloadUrl) {
-    let ext = path.extname(String(fileName || '')).toLowerCase();
+function extensionDe(nombre) {
+    const ext = path.extname(String(nombre || '')).toLowerCase();
+    return /^\.[a-z0-9]{1,6}$/.test(ext) ? ext : '';
+}
 
-    if (!ext && downloadUrl) {
-        try {
-            const cleanPath = new URL(downloadUrl).pathname || '';
-            const urlExt = path.extname(cleanPath).toLowerCase();
-            if (/^\.[a-z0-9]{2,5}$/i.test(urlExt)) {
-                ext = urlExt;
-            }
-        } catch {
-            // ignorar URL inválida
-        }
+function extensionDeUrl(url) {
+    try {
+        return extensionDe(new URL(url).pathname || '');
+    } catch {
+        return '';
     }
+}
 
-    if (!ext) {
-        ext = '.mp4';
+function extensionPorMime(contentType) {
+    const ext = extension(String(contentType || ''));
+    return ext && ext !== 'bin' ? `.${ext}` : '';
+}
+
+function tipoMime(nombre, contentType) {
+    const limpio = String(contentType || '').split(';')[0].trim().toLowerCase();
+    return MIMETYPES[extensionDe(nombre)]
+        || lookup(nombre)
+        || (limpio && limpio !== 'application/octet-stream' ? limpio : '')
+        || 'application/octet-stream';
+}
+
+function formatoTamano(sizeBytes, sizeText) {
+    const b = Number(sizeBytes) || 0;
+    if (b > 0) {
+        if (b >= 1073741824) return `${(b / 1073741824).toFixed(2)} GB`;
+        if (b >= 1048576) return `${(b / 1048576).toFixed(1)} MB`;
+        return `${Math.max(1, Math.round(b / 1024))} KB`;
     }
-
-    const mime = MIMETYPES[ext] || 'application/octet-stream';
-    return { ext, mime };
+    return /[a-z]/i.test(String(sizeText || '')) ? String(sizeText) : '';
 }
 
 function extraerNonceYCookies(html, setCookieHeader) {
@@ -218,15 +166,12 @@ function recolectarElementosEnObjeto(obj, outFiles = [], outFolders = [], depth 
         const yaExiste = outFiles.some(x => x.url === urlEncontrada);
         if (!yaExiste) {
             let fileName = limpiarNombre(posibleNombre || 'terabox_archivo');
-            const { ext, mime } = obtenerExtensionYMime(fileName, urlEncontrada);
-            if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) {
-                fileName = `${fileName}${ext}`;
+            if (!extensionDe(fileName)) {
+                fileName += extensionDeUrl(urlEncontrada);
             }
             outFiles.push({
                 url: urlEncontrada,
                 name: fileName,
-                ext,
-                mimetype: mime,
                 sizeText: obj.file_size || obj.size ? String(obj.file_size || obj.size) : '',
                 sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
             });
@@ -337,7 +282,7 @@ async function explorarCarpeta(teraboxUrl, dir, sesion, page = 1) {
     return recolectarElementosEnObjeto(data);
 }
 
-async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
+async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader, bytesEsperados) {
     asegurarTmpDir();
 
     const res = await axios.get(downloadUrl, {
@@ -358,247 +303,306 @@ async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader) {
 
     const contentType = String(res.headers['content-type'] || '').toLowerCase();
     if (contentType.includes('text/html')) {
+        res.data.destroy();
         throw new Error('El enlace devolvió HTML en lugar de un archivo (posible bloqueo o enlace expirado).');
     }
 
-    const writer = fs.createWriteStream(outFile);
-    await new Promise((resolve, reject) => {
-        res.data.pipe(writer);
-        writer.on('finish', resolve);
-        writer.on('error', (err) => {
-            writer.destroy();
-            reject(err);
-        });
-        res.data.on('error', (err) => {
-            writer.destroy();
-            reject(err);
-        });
+    if (Number(res.headers['content-length']) >= MAX_SIZE_BYTES) {
+        res.data.destroy();
+        throw new Error('MAX_SIZE');
+    }
+
+    let recibido = 0;
+    res.data.on('data', chunk => {
+        recibido += chunk.length;
+        if (recibido >= MAX_SIZE_BYTES) res.data.destroy(new Error('MAX_SIZE'));
     });
 
-    if (!fs.existsSync(outFile)) {
-        throw new Error('No se pudo crear el archivo temporal en disco.');
+    await pipeline(res.data, fs.createWriteStream(outFile));
+
+    const tamano = fs.existsSync(outFile) ? fs.statSync(outFile).size : 0;
+    if (tamano < 1) {
+        throw new Error('El archivo descargado está vacío.');
+    }
+    if (bytesEsperados > 0 && tamano < bytesEsperados * 0.9) {
+        throw new Error('La descarga quedó incompleta (posible bloqueo o enlace expirado).');
     }
 
-    const st = fs.statSync(outFile);
-    if (st.size < 100000) {
-        throw new Error(`Archivo demasiado pequeño (${st.size} bytes), posible bloqueo o descarga incompleta.`);
-    }
+    return { contentType: contentType.split(';')[0].trim() };
 }
 
-async function descargarItemSeleccionado(item, cookieHeader) {
+async function descargarItem(item) {
     if (item.sizeBytes > 0 && item.sizeBytes >= MAX_SIZE_BYTES) {
-        throw new Error(`El archivo supera el límite de 1024 MB${item.sizeText ? ` (${item.sizeText})` : ''}.`);
+        throw new Error(`El archivo supera el límite de 1024 MB${item.tamano ? ` (${item.tamano})` : ''}.`);
     }
 
     asegurarTmpDir();
-    const ext = item.ext || '.mp4';
-    const outFile = path.join(tmpDir, `tbdl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+    const outFile = path.join(tmpDir, `tbdl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${extensionDe(item.name) || '.bin'}`);
 
     try {
-        await descargarArchivoATmp(item.url, outFile, cookieHeader);
+        const info = await descargarArchivoATmp(item.url, outFile, item.cookieHeader, item.sizeBytes);
 
-        if (!fs.existsSync(outFile)) {
-            throw new Error('El archivo temporal desapareció antes de leer su tamaño.');
-        }
-
-        const stats = fs.statSync(outFile);
-        if (stats.size >= MAX_SIZE_BYTES) {
-            throw new Error('El archivo descargado supera el límite de 1024 MB.');
+        let fileName = item.name;
+        if (!extensionDe(fileName)) {
+            fileName += extensionPorMime(info.contentType);
         }
 
         return {
             filePath: outFile,
-            fileName: item.name,
-            sizeText: item.sizeText,
-            mimetype: item.mimetype || 'application/octet-stream'
+            fileName,
+            mimetype: tipoMime(fileName, info.contentType)
         };
     } catch (err) {
         fs.promises.unlink(outFile).catch(() => {});
+        if (err.message === 'MAX_SIZE') {
+            throw new Error('El archivo supera el límite de 1024 MB.');
+        }
         throw err;
     }
 }
 
-async function enviarListaCarpetas(m, conn, { url, folders, sesion }) {
-    await m.react('📁');
-    const listaCarpetas = folders
-        .map((f, i) => `*${i + 1}.* 📁 \`${f.name}\``)
-        .join('\n');
+function construirItems(files, folders) {
+    return [
+        ...folders.map(f => ({ tipo: 'carpeta', name: f.name, dir: f.dir })),
+        ...files.map(f => ({ tipo: 'archivo', ...f, tamano: formatoTamano(f.sizeBytes, f.sizeText) }))
+    ];
+}
 
-    const enviado = await conn.reply(
-        m.chat,
-        `📁 *Carpetas encontradas (${folders.length}):*\n\n${listaCarpetas}\n\n` +
-        `Responde a este mensaje con el *número* de la carpeta que quieres abrir.`,
-        m
-    );
+function limpiarSesiones() {
+    const ahora = Date.now();
+    for (const [id, s] of SESIONES) {
+        if (s.expira < ahora) SESIONES.delete(id);
+    }
+    while (SESIONES.size > MAX_SESIONES) {
+        SESIONES.delete(SESIONES.keys().next().value);
+    }
+}
 
-    guardarSesion(enviado, {
-        tipo: 'carpetas',
-        chat: m.chat,
-        usuario: m.sender,
-        url,
-        folders,
-        sesion
+function guardarSesion(mensaje, estado) {
+    const id = mensaje?.key?.id;
+    if (!id) return;
+    limpiarSesiones();
+    SESIONES.set(id, { ...estado, expira: Date.now() + SESION_TTL_MS });
+}
+
+function buscarSesion(m) {
+    const q = m.quoted;
+    if (!q) return null;
+    limpiarSesiones();
+
+    const citadoId = q.id || q.key?.id || m.message?.extendedTextMessage?.contextInfo?.stanzaId;
+    const directa = citadoId ? SESIONES.get(citadoId) : null;
+    if (directa) return directa;
+
+    const texto = [q.text, q.caption, q.msg?.caption].find(t => typeof t === 'string' && t) || '';
+    if (!texto.includes(MARCA)) return null;
+
+    return [...SESIONES.values()].reverse()
+        .find(s => s.chat === m.chat && s.usuario === m.sender) || null;
+}
+
+function textoLista(est) {
+    const total = est.items.length;
+    const paginas = Math.max(1, Math.ceil(total / POR_PAGINA));
+    const inicio = est.pagina * POR_PAGINA;
+    const carpetas = est.items.filter(i => i.tipo === 'carpeta').length;
+
+    let txt = `📦 *TERABOX*\n`;
+    if (est.ruta.length) txt += `📂 ${est.ruta.join(' › ')}\n`;
+    txt += `${carpetas} carpeta(s) · ${total - carpetas} archivo(s)\n\n`;
+
+    est.items.slice(inicio, inicio + POR_PAGINA).forEach((it, i) => {
+        const n = inicio + i + 1;
+        txt += it.tipo === 'carpeta'
+            ? `*${n}.* 📁 ${it.name}\n`
+            : `*${n}.* 📄 ${it.name}${it.tamano ? ` _(${it.tamano})_` : ''}\n`;
     });
+
+    if (paginas > 1) txt += `\n_Página ${est.pagina + 1} de ${paginas}_ (responde *+* o *-* para cambiar de página)\n`;
+    txt += `\n> _${MARCA}_`;
+    if (est.pila.length) txt += `\n> _Responde *0* para volver al nivel anterior._`;
+    return txt;
 }
 
-async function enviarListaArchivos(m, conn, { url, files, sesion }) {
-    await m.react('📂');
-    const listaArchivos = files
-        .map((a, i) => `*${i + 1}.* \`${a.name}\`${a.sizeText ? ` _(${a.sizeText})_` : ''}`)
-        .join('\n');
-
-    const enviado = await conn.reply(
-        m.chat,
-        `📂 *Archivos disponibles (${files.length}):*\n\n${listaArchivos}\n\n` +
-        `Responde a este mensaje con el *número* del archivo que quieres descargar.`,
-        m
-    );
-
-    guardarSesion(enviado, {
-        tipo: 'archivos',
-        chat: m.chat,
-        usuario: m.sender,
-        url,
-        files,
-        sesion
-    });
+async function mostrarLista(m, conn, estado) {
+    const enviado = await conn.sendMessage(m.chat, { text: textoLista(estado) }, { quoted: m });
+    guardarSesion(enviado, estado);
 }
 
-async function procesarExploracion(m, conn, { url, files, folders, sesion }) {
-    if (folders.length > 0 && files.length === 0) {
-        await enviarListaCarpetas(m, conn, { url, folders, sesion });
-        return;
-    }
-
-    if (!files.length) {
-        throw new Error('No se encontraron archivos descargables en la carpeta.');
-    }
-
-    if (files.length > 1) {
-        await enviarListaArchivos(m, conn, { url, files, sesion });
-        return;
-    }
-
-    await ejecutarDescargaArchivo(m, conn, { item: files[0], cookieHeader: sesion.cookieHeader });
-}
-
-async function ejecutarDescargaArchivo(m, conn, { item, cookieHeader }) {
-    let result = null;
+async function explorarConReintento(est, dir) {
     try {
-        const displayName = item.name.replace(/\.[a-z0-9]{2,5}$/i, '');
-        await conn.reply(
-            m.chat,
-            `📦 Descargando: \`${displayName}\`${item.sizeText ? ` (*${item.sizeText}*)` : ''}`,
-            m
-        );
+        return await explorarCarpeta(est.url, dir, est.sesion, 1);
+    } catch {
+        est.sesion = await iniciarSesionAjax();
+        return await explorarCarpeta(est.url, dir, est.sesion, 1);
+    }
+}
 
-        result = await descargarItemSeleccionado(item, cookieHeader);
+async function descargarYEnviar(m, conn, est, item) {
+    const clave = `${m.chat}:${item.url}`;
+    if (descargasActivas.has(clave)) return;
+    descargasActivas.add(clave);
+
+    let resultado = null;
+
+    try {
+        await m.react('🕒');
+        await conn.reply(m.chat, `📦 Descargando: \`${item.name}\`${item.tamano ? ` (*${item.tamano}*)` : ''}`, m);
+
+        try {
+            resultado = await descargarItem({ ...item, cookieHeader: est.sesion.cookieHeader });
+        } catch (primero) {
+            if (/límite/.test(primero.message)) throw primero;
+
+            const nueva = await iniciarSesionAjax();
+            const listado = est.dir
+                ? await explorarCarpeta(est.url, est.dir, nueva, 1)
+                : await consultarRaizOEnlace(est.url, nueva);
+            const fresco = listado.files.find(f => f.name === item.name);
+            if (!fresco) throw primero;
+
+            est.sesion = nueva;
+            resultado = await descargarItem({ ...fresco, tamano: item.tamano, cookieHeader: nueva.cookieHeader });
+        }
 
         await conn.sendMessage(m.chat, {
-            document: { url: result.filePath },
-            fileName: result.fileName,
-            mimetype: result.mimetype
+            document: { url: resultado.filePath },
+            fileName: resultado.fileName,
+            mimetype: resultado.mimetype
         }, { quoted: m });
 
         await m.react('✔️');
+    } catch (err) {
+        await m.react('✖️');
+        return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
     } finally {
-        if (result?.filePath) {
-            fs.promises.unlink(result.filePath).catch(() => {});
+        descargasActivas.delete(clave);
+        if (resultado?.filePath) {
+            fs.promises.unlink(resultado.filePath).catch(() => {});
         }
     }
 }
 
-let handler = async (m, { conn, text, usedPrefix, command }) => {
-    const prefijo = usedPrefix || '.';
-    const rawText = String(text || m.text || m.body || '').trim();
-    const url = extraerLinkTerabox(rawText);
-    const esNumeroCorto = /^\d{1,4}$/.test(rawText) && !url;
+async function responderLista(m, conn) {
+    const entrada = (m.originalText || '').trim();
+    if (!/^(\d{1,4}|[+-])$/.test(entrada)) return;
 
-    if (esNumeroCorto) {
-        const sesionSeleccion = buscarSesion(m);
-        if (sesionSeleccion) {
-            if (sesionSeleccion.usuario && m.sender && sesionSeleccion.usuario !== m.sender) {
-                return m.reply('⚠️ Solo el usuario que inició esta búsqueda puede elegir una opción.');
-            }
+    const est = buscarSesion(m);
+    if (!est || est.usuario !== m.sender) return;
 
-            const numero = parseInt(rawText, 10);
-            await m.react('🕒');
+    if (entrada === '+' || entrada === '-') {
+        const paginas = Math.ceil(est.items.length / POR_PAGINA);
+        const nueva = est.pagina + (entrada === '+' ? 1 : -1);
+        if (nueva < 0 || nueva >= paginas) {
+            return m.reply(entrada === '+' ? 'ꕥ Ya estás en la última página.' : 'ꕥ Ya estás en la primera página.');
+        }
+        return mostrarLista(m, conn, { ...est, pagina: nueva });
+    }
 
-            try {
-                if (sesionSeleccion.tipo === 'carpetas') {
-                    const carpetaElegida = sesionSeleccion.folders?.[numero - 1];
-                    if (!carpetaElegida) {
-                        await m.react('✖️');
-                        return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.folders.length}*.`);
-                    }
+    if (entrada === '0') {
+        if (!est.pila.length) {
+            return m.reply('ꕥ Ya estás en el inicio, no hay un nivel anterior.');
+        }
+        const anterior = est.pila[est.pila.length - 1];
+        return mostrarLista(m, conn, { ...est, ...anterior, pila: est.pila.slice(0, -1) });
+    }
 
-                    const sesionAjax = sesionSeleccion.sesion || await iniciarSesionAjax();
-                    const sub = await explorarCarpeta(sesionSeleccion.url, carpetaElegida.dir, sesionAjax, 1);
-                    await procesarExploracion(m, conn, {
-                        url: sesionSeleccion.url,
-                        files: sub.files,
-                        folders: sub.folders,
-                        sesion: sesionAjax
-                    });
-                    return;
-                }
+    const item = est.items[Number(entrada) - 1];
+    if (!item) {
+        return m.reply(`⚠️ Elige un número entre *1* y *${est.items.length}*.`);
+    }
 
-                if (sesionSeleccion.tipo === 'archivos') {
-                    const archivoElegido = sesionSeleccion.files?.[numero - 1];
-                    if (!archivoElegido) {
-                        await m.react('✖️');
-                        return m.reply(`⚠️ Número fuera de rango. Elige entre *1* y *${sesionSeleccion.files.length}*.`);
-                    }
+    if (item.tipo === 'carpeta') {
+        await m.react('🕒');
+        try {
+            const sub = await explorarConReintento(est, item.dir);
+            const items = construirItems(sub.files, sub.folders);
 
-                    await ejecutarDescargaArchivo(m, conn, {
-                        item: archivoElegido,
-                        cookieHeader: sesionSeleccion.sesion?.cookieHeader || ''
-                    });
-                    return;
-                }
-            } catch (err) {
+            if (!items.length) {
                 await m.react('✖️');
-                return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
+                return m.reply('📭 Esa carpeta está vacía.');
             }
-            return;
+
+            await mostrarLista(m, conn, {
+                ...est,
+                dir: item.dir,
+                items,
+                pagina: 0,
+                ruta: [...est.ruta, item.name],
+                pila: [...est.pila, { items: est.items, dir: est.dir, ruta: est.ruta, pagina: est.pagina }]
+            });
+            await m.react('✔️');
+        } catch (err) {
+            await m.react('✖️');
+            return m.reply(`⚠️ No se pudo abrir la carpeta:\n\n${err.message}`);
         }
         return;
     }
 
-    const comandoReal = /^\d{1,4}$/.test(String(command || '')) ? 'tb' : (command || 'tb');
-    if (!url) {
+    return descargarYEnviar(m, conn, est, item);
+}
+
+let handler = async (m, { conn, text, usedPrefix, command }) => {
+    const cmd = String(command || '').toLowerCase();
+
+    if (cmd !== 'terabox' && cmd !== 'tb') {
+        return responderLista(m, conn);
+    }
+
+    const prefijo = usedPrefix || '.';
+    const rawInput = (text || m.quoted?.text || '').trim();
+
+    if (!rawInput) {
         return m.reply(
             `📦 *Pega un enlace de TeraBox (archivo o carpeta).*\n` +
-            `• Uso: *${prefijo}${comandoReal} <enlace>*\n` +
-            `• Para elegir de una lista: *responde al mensaje con el número*`
+            `• Ejemplo: *${prefijo}${command} <enlace>*\n` +
+            `• Si es una carpeta, te muestro la lista y respondes con el número.`
         );
     }
 
-    if (!esLinkTerabox(url)) {
+    const url = rawInput.split(/\s+/).find(esLinkTerabox);
+    if (!url) {
         return m.reply('⚠️ Ingresa un enlace válido de TeraBox (`terabox.com`, `terabox.app`, `1024tera.com`, etc.).');
     }
 
     await m.react('🕒');
 
     try {
-        const sesionAjax = await iniciarSesionAjax();
-        const raiz = await consultarRaizOEnlace(url, sesionAjax);
-        await procesarExploracion(m, conn, {
+        const sesion = await iniciarSesionAjax();
+        const { files, folders } = await consultarRaizOEnlace(url, sesion);
+
+        if (!files.length && !folders.length) {
+            throw new Error('No se encontraron archivos ni carpetas en ese enlace.');
+        }
+
+        const items = construirItems(files, folders);
+
+        if (items.length === 1 && items[0].tipo === 'archivo') {
+            return await descargarYEnviar(m, conn, { url, dir: '', sesion }, items[0]);
+        }
+
+        await mostrarLista(m, conn, {
+            chat: m.chat,
+            usuario: m.sender,
             url,
-            files: raiz.files,
-            folders: raiz.folders,
-            sesion: sesionAjax
+            dir: '',
+            sesion,
+            items,
+            pagina: 0,
+            ruta: [],
+            pila: []
         });
+        await m.react('📂');
     } catch (err) {
         await m.react('✖️');
-        return m.reply(`⚠️ Error al descargar de TeraBox:\n\n${err.message}`);
+        return m.reply(`⚠️ Error al consultar TeraBox:\n\n${err.message}`);
     }
 };
 
 handler.command = ['terabox', 'tb'];
-handler.customPrefix = /^\d{1,4}$/;
+handler.customPrefix = /^(\d{1,4}|[+-])$/;
 handler.tags = ['downloader'];
-handler.help = ['terabox <enlace>'];
+handler.help = ['terabox'];
 handler.exp = 0;
 
 export default handler;
