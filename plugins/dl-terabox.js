@@ -176,10 +176,10 @@ function recolectarElementosEnObjeto(obj, outFiles = [], outFolders = [], depth 
                 sizeBytes: Number(obj.file_size_bytes || obj.size_bytes || obj.size || 0) || 0
             });
         }
-    } else if (esObjetoCarpeta(obj)) {
+        } else if (esObjetoCarpeta(obj)) {
         const dirRuta = String(obj.dir || obj.path || obj.full_path || obj.name || '').trim();
         const nombreCarpeta = limpiarNombre(posibleNombre || dirRuta || 'Carpeta');
-        if (dirRuta || nombreCarpeta) {
+        if (!/^terabox\s*download$/i.test(nombreCarpeta) && (dirRuta || nombreCarpeta)) {
             const yaEsta = outFolders.some(f => f.name === nombreCarpeta && f.dir === dirRuta);
             if (!yaEsta) {
                 outFolders.push({
@@ -189,6 +189,7 @@ function recolectarElementosEnObjeto(obj, outFiles = [], outFolders = [], depth 
             }
         }
     }
+ 
 
     for (const val of Object.values(obj)) {
         if (val && typeof val === 'object') {
