@@ -362,10 +362,20 @@ async function descargarItem(item) {
     }
 }
 
+function compararNombresNatural(a, b) {
+    return String(a || '').localeCompare(String(b || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base'
+    });
+    }
+
 function construirItems(files, folders) {
+    const carpetasOrdenadas = [...folders].sort((a, b) => compararNombresNatural(a.name, b.name));
+    const archivosOrdenados = [...files].sort((a, b) => compararNombresNatural(a.name, b.name));
+
     return [
-        ...folders.map(f => ({ tipo: 'carpeta', name: f.name, dir: f.dir })),
-        ...files.map(f => ({ tipo: 'archivo', ...f, tamano: formatoTamano(f.sizeBytes, f.sizeText) }))
+        ...carpetasOrdenadas.map(f => ({ tipo: 'carpeta', name: f.name, dir: f.dir })),
+        ...archivosOrdenados.map(f => ({ tipo: 'archivo', ...f, tamano: formatoTamano(f.sizeBytes, f.sizeText) }))
     ];
 }
 
