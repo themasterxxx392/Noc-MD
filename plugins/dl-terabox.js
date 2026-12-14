@@ -227,60 +227,6 @@ async function iniciarSesionAjax() {
     return { nonce, headersAjax, cookieHeader };
 }
 
-async function consultarPaginasExtra(teraboxUrl, dirInicial, sesion, acumuladoFiles, acumuladoFolders) {
-    let page = 2;
-    const dirsAProbar = dirInicial ? [dirInicial] : ['', '/'];
-
-    while (page <= 10) {
-        let encontroNuevos = false;
-
-        for (const dirCandidato of dirsAProbar) {
-            try {
-                const browseParams = new URLSearchParams({
-                    action: 'terabox_browse',
-                    nonce: sesion.nonce,
-                    url: teraboxUrl,
-                    dir: dirCandidato,
-                    page: String(page)
-                });
-
-                const { data } = await axios.post(AJAX_URL, browseParams.toString(), {
-                    headers: sesion.headersAjax,
-                    timeout: 30000
-                });
-
-                if (!data || data.success === false) continue;
-
-                const extra = recolectarElementosEnObjeto(data);
-                const antes = acumuladoFiles.length + acumuladoFolders.length;
-
-                for (const f of extra.files) {
-                    if (!acumuladoFiles.some(x => x.url === f.url || x.name === f.name)) {
-                        acumuladoFiles.push(f);
-                    }
-                }
-                for (const d of extra.folders) {
-                    if (!acumuladoFolders.some(x => x.name === d.name && x.dir === d.dir)) {
-                        acumuladoFolders.push(d);
-                    }
-                }
-
-                if (acumuladoFiles.length + acumuladoFolders.length > antes) {
-                    encontroNuevos = true;
-                    break;
-                }
-            } catch {
-                // ignorar fallo en página extra y seguir con lo que ya se obtuvo
-            }
-        }
-
-        if (!encontroNuevos) break;
-        page++;
-    }
-
-    return { files: acumuladoFiles, folders: acumuladoFolders };
-}
-
 async function consultarRaizOEnlace(teraboxUrl, sesion) {
     const logParams = new URLSearchParams({
         action: 'terabox_log_input',
@@ -310,11 +256,7 @@ async function consultarRaizOEnlace(teraboxUrl, sesion) {
         throw new Error(errMsg);
     }
 
-    const res = recolectarElementosEnObjeto(data);
-    if (res.files.length >= 20 || data?.data?.has_more || data?.has_more) {
-        return consultarPaginasExtra(teraboxUrl, '', sesion, res.files, res.folders);
-    }
-    return res;
+    return recolectarElementosEnObjeto(data);
 }
 
 async function explorarCarpeta(teraboxUrl, dir, sesion, page = 1) {
@@ -338,12 +280,8 @@ async function explorarCarpeta(teraboxUrl, dir, sesion, page = 1) {
         throw new Error(errMsg);
     }
 
-    const res = recolectarElementosEnObjeto(data);
-    if (page === 1 && (res.files.length >= 20 || data?.data?.has_more || data?.has_more)) {
-        return consultarPaginasExtra(teraboxUrl, dir, sesion, res.files, res.folders);
-    }
-    return res;
-            }
+    return recolectarElementosEnObjeto(data);
+}
 
 async function descargarArchivoATmp(downloadUrl, outFile, cookieHeader, bytesEsperados) {
     asegurarTmpDir();
