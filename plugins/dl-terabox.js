@@ -5,7 +5,7 @@ import { pipeline } from 'stream/promises';
 import { lookup, extension } from 'mime-types';
 
 const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36';
-const MAX_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB por archivo
+const MAX_SIZE_BYTES = 1500 * 1024 * 1024; // 1 GB por archivo
 const BASE_URL = 'https://teraboxdownloaders.com';
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
 
