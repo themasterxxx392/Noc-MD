@@ -211,7 +211,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
             return say('❌ No se pudo leer el flujo de descarga del archivo.');
         }
 
-        await say(`⚡ Descargando: ${fileName.replace('. ', '.')}${declaredSize ? ` (*${formatBytes(declaredSize)}*)` : ''}`);
+        await say(`⚡ Descargando: \`${fileName.replace('. ', '.')}\`${declaredSize ? ` (*${formatBytes(declaredSize)}*)` : ''}`);
 
         const safeExt = (path.extname(fileName) || '').replace(/[^.a-z0-9]/gi, '').slice(0, 10);
         tmpPath = path.join(os.tmpdir(), `tvx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${safeExt}`);
