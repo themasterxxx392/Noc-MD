@@ -12,7 +12,7 @@ const HEADERS = {
 
 const TIMEOUT_MS = 20000;
 const DOWNLOAD_TIMEOUT_MS = 120000;
-const MAX_SIZE = 1024 * 1024 * 1024;
+const MAX_SIZE = 1500 * 1024 * 1024;
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 4;
 
