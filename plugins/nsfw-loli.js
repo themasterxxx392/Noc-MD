@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-let handler = async (m, { conn, usedPrefix, command }) => {
+let handler = async (m, { conn }) => {
     await m.react('🕒');
 
     try {
@@ -12,7 +12,11 @@ let handler = async (m, { conn, usedPrefix, command }) => {
             return;
         }
 
-        const { data } = await axios.get(apiUrl, {
+        const { data } = await axios.get(`${base}/nsfw/random/loli`, {
+            params: {
+                key,
+                type: 'loli'
+            },
             headers: { 'User-Agent': 'Mozilla/5.0' },
             timeout: 15000
         });
@@ -22,7 +26,7 @@ let handler = async (m, { conn, usedPrefix, command }) => {
             return;
         }
 
-        const imagenUrl = data.data?.url; 
+        const imagenUrl = data.data?.url;
 
         if (!imagenUrl) {
             await m.react('✖️');
