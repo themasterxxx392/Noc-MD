@@ -1,36 +1,117 @@
 import axios from 'axios';
+import fs from 'fs';
+import path from 'path';
+import '../config.js';
 
-async function uploadTempImage(buffer, mimetype = 'image/jpeg') {
-  const ext = mimetype.includes('png') ? 'png' : mimetype.includes('webp') ? 'webp' : 'jpg';
-  const form = new FormData();
-  form.append('reqtype', 'fileupload');
-  form.append('fileToUpload', new Blob([buffer], { type: mimetype }), `image.${ext}`);
+const UPLOAD_URL = 'https://evogb.win/api/upload';
+const CHUNK_THRESHOLD_BYTES = 15 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 10 * 1024 * 1024;
+const tmpDir = path.join(process.cwd(), 'tmp');
+fs.mkdirSync(tmpDir, { recursive: true });
 
-  const res = await fetch('https://catbox.moe/user/api.php', {
-    method: 'POST',
-    body: form,
-    signal: AbortSignal.timeout(20000),
+function detectarExtension(mime = '', nombre = '') {
+  const extArchivo = path.extname(nombre).replace('.', '').toLowerCase();
+  if (extArchivo) return extArchivo;
+  const m = mime.toLowerCase();
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+  if (m.includes('png')) return 'png';
+  if (m.includes('webp')) return 'webp';
+  if (m.includes('gif')) return 'gif';
+  return 'bin';
+}
+
+function leerFragmento(filePath, start, length) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const stream = fs.createReadStream(filePath, { start, end: start + length - 1 });
+    stream.on('data', (d) => chunks.push(d));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
   });
+}
 
-  if (!res.ok) {
-    throw new Error(`Upload HTTP ${res.status}`);
+async function subirEnPartes(filePath, totalSize, mime, fileName, author) {
+  const totalChunks = Math.ceil(totalSize / CHUNK_SIZE_BYTES);
+  const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  let ultimaRespuesta = null;
+
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    const start = chunkIndex * CHUNK_SIZE_BYTES;
+    const length = Math.min(CHUNK_SIZE_BYTES, totalSize - start);
+    const chunkBuf = await leerFragmento(filePath, start, length);
+
+    const formData = new FormData();
+    formData.append('file', new Blob([chunkBuf], { type: mime || 'application/octet-stream' }), fileName);
+    formData.append('chunkIndex', String(chunkIndex));
+    formData.append('totalChunks', String(totalChunks));
+    formData.append('uploadId', uploadId);
+    formData.append('author', String(author).slice(0, 50));
+
+    const res = await fetch(UPLOAD_URL, { method: 'POST', body: formData });
+    const raw = await res.text();
+    if (res.status === 413) throw new Error(`Fragmento ${chunkIndex + 1}/${totalChunks} rechazado (413).`);
+
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error(`Respuesta no JSON en fragmento ${chunkIndex + 1}/${totalChunks} (${res.status}).`);
+    }
+
+    if (!res.ok || data?.success === false || data?.status === false) {
+      throw new Error(data?.message || data?.error || `Error en fragmento ${chunkIndex + 1}/${totalChunks}`);
+    }
+    ultimaRespuesta = data;
   }
 
-  const url = (await res.text()).trim();
-  if (!url.startsWith('http')) {
-    throw new Error('No se obtuvo URL pública de la imagen');
+  return ultimaRespuesta;
+}
+
+async function subirDirecto(filePath, mime, fileName, author) {
+  const bytes = await fs.promises.readFile(filePath);
+  const formData = new FormData();
+  formData.append('file', new Blob([bytes], { type: mime || 'application/octet-stream' }), fileName);
+  formData.append('author', String(author).slice(0, 50));
+
+  const res = await fetch(UPLOAD_URL, { method: 'POST', body: formData });
+  const raw = await res.text();
+  if (res.status === 413) throw new Error('Archivo rechazado por peso excesivo (413).');
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error(`Respuesta no JSON (${res.status}): ${raw.slice(0, 120)}`);
   }
-  return url;
+
+  if (!res.ok || data?.success === false || data?.status === false) {
+    throw new Error(data?.message || data?.error || `Error HTTP ${res.status}`);
+  }
+  return data;
+}
+
+async function subirAEvogb(mediaBuffer, mime, nombreOriginal, author) {
+  const ext = detectarExtension(mime, nombreOriginal);
+  const filePath = path.join(tmpDir, `nanobanana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
+
+  try {
+    await fs.promises.writeFile(filePath, mediaBuffer);
+    const { size } = await fs.promises.stat(filePath);
+    const fileName = nombreOriginal || `imagen_${Date.now()}.${ext}`;
+
+    const data = size > CHUNK_THRESHOLD_BYTES
+      ? await subirEnPartes(filePath, size, mime, fileName, author)
+      : await subirDirecto(filePath, mime, fileName, author);
+
+    if (!data?.url) throw new Error('No vino "url" en la respuesta de evogb.win');
+    return data.url;
+  } finally {
+    fs.promises.unlink(filePath).catch(() => {});
+  }
 }
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   const prompt = args.join(' ').trim();
-  const q = m.quoted && /image\/(png|jpe?g|webp)/i.test((m.quoted.msg || m.quoted).mimetype || '')
-    ? m.quoted
-    : /image\/(png|jpe?g|webp)/i.test((m.msg || m).mimetype || '')
-      ? m
-      : null;
-
   if (!prompt) {
     await m.react?.('✖️');
     return m.reply(`Usa:\n${usedPrefix}${command} <prompt>\nResponde a una imagen para editarla.`);
@@ -38,11 +119,16 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
   const base = global.info?.evogb?.replace(/\/+$/, '');
   const key = global.info?.evogbkey;
-
   if (!base || !key) {
     await m.react?.('✖️');
     return m.reply('Falta configurar global.info.evogb o global.info.evogbkey.');
   }
+
+  const q = m.quoted && /image\/(png|jpe?g|webp)/i.test((m.quoted.msg || m.quoted).mimetype || '')
+    ? m.quoted
+    : /image\/(png|jpe?g|webp)/i.test((m.msg || m).mimetype || '')
+      ? m
+      : null;
 
   await m.react?.('🕒');
 
@@ -50,13 +136,14 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     const params = { key, prompt };
 
     if (q) {
-      const mime = (q.msg || q).mimetype || 'image/jpeg';
       const media = await q.download?.();
-      if (!media) {
-        throw new Error('No se pudo descargar la imagen citada');
-      }
+      if (!media?.length) throw new Error('No se pudo descargar la imagen citada.');
 
-      const uploadedUrl = await uploadTempImage(media, mime);
+      const mime = (q.msg || q).mimetype || 'image/jpeg';
+      const nombreOriginal = (q.msg || q).fileName || '';
+      const author = global.author ?? global.info?.author ?? 'Platano67';
+
+      const uploadedUrl = await subirAEvogb(media, mime, nombreOriginal, author);
       params.method = 'url';
       params.url = uploadedUrl;
     }
@@ -68,16 +155,9 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     });
 
     const resultUrl = data?.data?.url || data?.url || data?.result?.url;
-    if (!resultUrl) {
-      throw new Error('La API no devolvió URL de imagen');
-    }
+    if (!resultUrl) throw new Error('La API no devolvió URL de imagen.');
 
-    await conn.sendMessage(
-      m.chat,
-      { image: { url: resultUrl } },
-      { quoted: m }
-    );
-
+    await conn.sendMessage(m.chat, { image: { url: resultUrl } }, { quoted: m });
     await m.react?.('✔️');
   } catch (err) {
     console.error('Error en nanobanana:', err);
@@ -87,7 +167,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 };
 
 handler.help = ['nanobanana <prompt>'];
-handler.tag = ['ai'];
-handler.command = ['nanobanana'];
+handler.tags = ['ai'];
+handler.command = ['nanobanana', 'nb'];
 
 export default handler;
