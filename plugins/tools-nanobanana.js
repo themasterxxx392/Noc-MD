@@ -1,90 +1,93 @@
 import axios from 'axios';
 
-let handler = async (m, { conn, args, usedPrefix, command }) => {
-    // Verificar que el usuario envíe texto para el prompt
-    let text = args.join(' ').trim();
-    
-    // Obtener imagen citada o del mensaje actual
-    let q = m.quoted ? m.quoted : m;
-    let mime = (q.msg || q).mimetype || '';
-    let hasMedia = /image\/(png|jpe?g|webp)/.test(mime);
+async function uploadTempImage(buffer, mimetype = 'image/jpeg') {
+  const ext = mimetype.includes('png') ? 'png' : mimetype.includes('webp') ? 'webp' : 'jpg';
+  const form = new FormData();
+  form.append('reqtype', 'fileupload');
+  form.append('fileToUpload', new Blob([buffer], { type: mimetype }), `image.${ext}`);
 
-    if (!text) {
-        await m.react?.('✖️');
-        return m.reply(`Usa el comando así:\n${usedPrefix}${command} <tu prompt>\n\nEjemplo:\n${usedPrefix}${command} Convierte el gatito en un estilo 3D tierno tipo animación Pixar\n*(Opcional: Responde a una imagen para editarla)*`);
+  const res = await fetch('https://catbox.moe/user/api.php', {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(20000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Upload HTTP ${res.status}`);
+  }
+
+  const url = (await res.text()).trim();
+  if (!url.startsWith('http')) {
+    throw new Error('No se obtuvo URL pública de la imagen');
+  }
+  return url;
+}
+
+const handler = async (m, { conn, args, usedPrefix, command }) => {
+  const prompt = args.join(' ').trim();
+  const q = m.quoted && /image\/(png|jpe?g|webp)/i.test((m.quoted.msg || m.quoted).mimetype || '')
+    ? m.quoted
+    : /image\/(png|jpe?g|webp)/i.test((m.msg || m).mimetype || '')
+      ? m
+      : null;
+
+  if (!prompt) {
+    await m.react?.('✖️');
+    return m.reply(`Usa:\n${usedPrefix}${command} <prompt>\nResponde a una imagen para editarla.`);
+  }
+
+  const base = global.info?.evogb?.replace(/\/+$/, '');
+  const key = global.info?.evogbkey;
+
+  if (!base || !key) {
+    await m.react?.('✖️');
+    return m.reply('Falta configurar global.info.evogb o global.info.evogbkey.');
+  }
+
+  await m.react?.('🕒');
+
+  try {
+    const params = { key, prompt };
+
+    if (q) {
+      const mime = (q.msg || q).mimetype || 'image/jpeg';
+      const media = await q.download?.();
+      if (!media) {
+        throw new Error('No se pudo descargar la imagen citada');
+      }
+
+      const uploadedUrl = await uploadTempImage(media, mime);
+      params.method = 'url';
+      params.url = uploadedUrl;
     }
 
-    await m.react?.('🕒');
+    const { data } = await axios.get(`${base}/ai/nanobanana`, {
+      params,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      timeout: 45000,
+    });
 
-    try {
-        const base = global.info?.evogb;
-        const key = global.info?.evogbkey;
-
-        if (!base || !key) {
-            await m.react?.('✖️');
-            return m.reply('Falta configurar global.info.evogb o global.info.evogbkey.');
-        }
-
-        let params = {
-            key,
-            prompt: text
-        };
-
-        // Si hay una imagen (Img2Img), descargarla y subirla/enviarla por URL o Base64 según requiera tu API
-        if (hasMedia) {
-            let media = await q.download?.();
-            if (media) {
-                // Si la API acepta method=url con imagen alojada, puedes usar un host temporal o enviarla base64.
-                // Para endpoint tipo Img2Img con URL (si ya tienes un uploader en tu bot, ej: uploadImage):
-                try {
-                    let uploadImage = global.uploadImage || (async (buf) => {
-                        // fallback básico si tienes uploader, o puedes pasar base64 / FormData
-                        return ''; 
-                    });
-                    let imgUrl = await uploadImage(media);
-                    if (imgUrl) {
-                        params.method = 'url';
-                        params.url = imgUrl;
-                    }
-                } catch {
-                    // Si falla subida, continúa solo con prompt o intenta método directo
-                }
-            }
-        }
-
-        const { data } = await axios.get(`${base}/ai/nanobanana`, {
-            params,
-            headers: { 'User-Agent': 'Mozilla/5.0' },
-            timeout: 35000 // Mayor timeout porque la IA de generación puede tardar más
-        });
-
-        if (!data || !data.status) {
-            await m.react?.('✖️');
-            return m.reply('Hubo un error con la API al procesar la imagen.');
-        }
-
-        const resultUrl = data.data?.url || data.url || data.result?.url;
-
-        if (!resultUrl) {
-            await m.react?.('✖️');
-            return m.reply('No se recibió la URL de la imagen generada.');
-        }
-
-        await conn.sendMessage(m.chat, {
-            image: { url: resultUrl }
-        }, { quoted: m });
-
-        await m.react?.('✔️');
-
-    } catch (error) {
-        console.error('Error en nanobanana:', error.message);
-        await m.react?.('✖️');
-        await m.reply(`Error al generar la imagen: ${error.message}`);
+    const resultUrl = data?.data?.url || data?.url || data?.result?.url;
+    if (!resultUrl) {
+      throw new Error('La API no devolvió URL de imagen');
     }
+
+    await conn.sendMessage(
+      m.chat,
+      { image: { url: resultUrl } },
+      { quoted: m }
+    );
+
+    await m.react?.('✔️');
+  } catch (err) {
+    console.error('Error en nanobanana:', err);
+    await m.react?.('✖️');
+    await m.reply(`Error: ${err.message}`);
+  }
 };
 
-handler.help = ['nanobanana'];
-handler.tags = ['tools'];
-handler.command = ['nb', 'nanobanana'];
+handler.help = ['nanobanana <prompt>'];
+handler.tag = ['ai'];
+handler.command = ['nanobanana'];
 
 export default handler;
