@@ -1,151 +1,113 @@
-import axios from 'axios';
-import fetch from 'node-fetch';
-import search from 'yt-search';
-const userMessages = new Map();
-const userRequests = {};
+import axios from 'axios'
 
-let handler = async (m, { conn, text, usedPrefix, command }) => {
-if (!text) return m.reply(`*🤔 ¿Que esta buscando? ingresa el nombre para descargar sus música de Spotify, Ejemplo:* ${usedPrefix + command} ozuna`)
-if (userRequests[m.sender]) return await conn.reply(m.chat, `⚠️ Hey @${m.sender.split('@')[0]} pendejo, ya estás descargando una canción 🙄\nEspera a que termine tu descarga actual antes de pedir otra. 👆`, userMessages.get(m.sender) || m)
-userRequests[m.sender] = true;
-m.react(`⌛`);
-try {
-const spotify = await fetch(`${info.apis}/search/spotify?q=${text}`);
-const song = await spotify.json();
-if (!song.data || song.data.length === 0) return m
-reply('⚠️ No se encontraron resultados para esa búsqueda.')
-const track = song.data[0];
-const spotifyMessage = `*• Título:* ${track.title}\n*• Artista:* ${track.artist}\n*• Álbum:* ${track.album}\n*• Duración:* ${track.duration}\n*• Publicado:* ${track.publish}\n\n> 🚀 *ᴱⁿᵛᶦᵃⁿᵈᵒ ᶜᵃⁿᶜᶦᵒ́ⁿ ᵃᵍᵘᵃʳᵈᵉ ᵘⁿ ᵐᵒᵐᵉⁿᵗᵒ....*`;
-const message = await conn.sendMessage(m.chat, { text: spotifyMessage, 
-contextInfo: {
-forwardingScore: 1,
-isForwarded: true,
-externalAdReply: {
-showAdAttribution: true,
-containsAutoReply: true,
-renderLargerThumbnail: true,
-title: track.title,
-body: "ᴱⁿᵛᶦᵃⁿᵈᵒ ᶜᵃⁿᶜᶦᵒ́ⁿ ᵃᵍᵘᵃʳᵈᵉ ᵘⁿ ᵐᵒᵐᵉⁿᵗᵒ 🚀",
-mediaType: 1,
-thumbnailUrl: track.image,
-mediaUrl: track.url,
-sourceUrl: track.url
-}}}, { quoted: m });
-userMessages.set(m.sender, message);
+const MAX_SIZE = 100 * 1024 * 1024
+const activeDownloads = new Set()
+const LOCK_TTL_MS = 3 * 60 * 1000
 
-const downloadAttempts = [async () => {
-const res = await fetch(`https://api.siputzx.my.id/api/d/spotify?url=${track.url}`);
-const data = await res.json();
-return data.data.download;
-},
-async () => {
-const res = await fetch(`${info.apis}/download/spotifydl?url=${track.url}`);
-const data = await res.json();
-return data.data.url;
-}];
+const formatMB = (bytes) => (bytes / (1024 * 1024)).toFixed(2)
 
-let downloadUrl = null;
-for (const attempt of downloadAttempts) {
-try {
-downloadUrl = await attempt();
-if (downloadUrl) break; 
-} catch (err) {
-console.error(`Error in attempt: ${err.message}`);
-continue; 
-}}
+const handler = async (m, { conn, text, usedPrefix, command }) => {
+  const base = global.info?.evogb
+  const key = global.info?.evogbkey
+  const query = (text || '').trim()
 
-if (!downloadUrl) throw new Error('No se pudo descargar la canción desde ninguna API');
-await conn.sendMessage(m.chat, { audio: { url: downloadUrl }, fileName: `${track.title}.mp3`, mimetype: 'audio/mpeg', contextInfo: {} }, { quoted: m });
-m.react('✅️');
-} catch (error) {
-m.reply(`\`\`\`⚠️ OCURRIO UN ERROR ⚠️\`\`\`\n\n> *Reporta el siguiente error a mi creador con el comando:* #report\n\n>>> ${error} <<<< `);
-console.log(error);
-m.react('❌');
-handler.limit = false;
-} finally {
-delete userRequests[m.sender];
-}};
-handler.help = ['spotify'];
-handler.tags = ['downloader'];
-handler.command = /^(spotify|music)$/i;
-handler.limit = 1;
+  if (!query) {
+    return conn.reply(m.chat, `❖ Ingresa el nombre de la canción.\n\n*Ejemplo:* \`${usedPrefix + command} Alan Walker Alone\``, m)
+  }
 
-export default handler;
+  const lockKey = `${m.chat}:${query.toLowerCase()}`
+  if (activeDownloads.has(lockKey)) return
+  activeDownloads.add(lockKey)
+  const lockTimeout = setTimeout(() => activeDownloads.delete(lockKey), LOCK_TTL_MS)
 
-async function spotifyxv(query) {
-  let token = await tokens();
+  await conn.sendMessage(m.chat, { react: { text: '🕒', key: m.key } })
+
   try {
-    let response = await axios({
-      method: 'get',
-      url: 'https://api.spotify.com/v1/search?q=' + query + '&type=track',
-      headers: {
-        Authorization: 'Bearer ' + token,
-      },
-    });
-    const tracks = response.data.tracks.items;
-    const results = tracks.map((track) => ({
-      name: track.name,
-      artista: track.artists.map((artist) => artist.name),
-      album: track.album.name,
-      duracion: timestamp(track.duration_ms),
-      url: track.external_urls.spotify,
-      imagen: track.album.images.length ? track.album.images[0].url : '',
-    }));
-    return results;
-  } catch (error) {
-    console.error(`Error en spotifyxv: ${error}`);
-    return [];
+    let res
+    try {
+      const r = await axios.get(`${base}/dl/spotifyplay`, {
+        params: { key, query },
+        timeout: 120000
+      })
+      res = r.data
+    } catch (err) {
+      throw new Error(`[paso 1/2: buscar canción] ${err.response ? `HTTP ${err.response.status}` : err.message}`)
+    }
+
+    const d = res?.data
+    const fileUrl = d?.dl || d?.url
+
+    if (!res?.status || !d || !fileUrl) {
+      throw new Error('[paso 1/2] No se encontró esa canción.')
+    }
+
+    const txt = `*[ SPOTIFY ]*\n\n` +
+                `> ❒ *Título:* ${d.title || '-'}\n` +
+                `> ❒ *Artista:* ${d.artist || '-'}\n` +
+                `> ❒ *Álbum:* ${d.album || '-'}\n` +
+                `> ❒ *Duración:* ${d.duration || '-'}\n` +
+                (d.year ? `> ❒ *Año:* ${d.year}\n` : '') +
+                `> ❒ *Link:* ${d.spotify_url || '-'}`
+
+    const portada = d.coverHd || d.cover || d.thumbnail
+    if (portada) {
+      await conn.sendMessage(m.chat, { image: { url: portada }, caption: txt }, { quoted: m }).catch(() => conn.reply(m.chat, txt, m))
+    } else {
+      await conn.reply(m.chat, txt, m)
+    }
+
+    let buffer
+    try {
+      const f = await axios.get(fileUrl, {
+        responseType: 'arraybuffer',
+        timeout: 300000,
+        maxRedirects: 5,
+        maxContentLength: MAX_SIZE,
+        maxBodyLength: MAX_SIZE
+      })
+      buffer = Buffer.from(f.data)
+    } catch (err) {
+      if (/maxContentLength|maxBodyLength/i.test(err.message)) throw new Error('MAX_SIZE')
+      throw new Error(`[paso 2/2: descargar audio] ${err.response ? `HTTP ${err.response.status}` : err.message}`)
+    }
+
+    if (buffer.length < 1000) {
+      throw new Error('El servidor devolvió una respuesta inválida (el enlace pudo expirar). Inténtalo de nuevo.')
+    }
+
+    const nombre = `${d.artist ? `${d.artist} - ` : ''}${d.title || 'audio'}`
+      .replace(/[\\/:*?"<>|]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100) || 'audio'
+
+    await conn.sendMessage(m.chat, {
+      audio: buffer,
+      mimetype: 'audio/mpeg',
+      fileName: `${nombre}.mp3`
+    }, { quoted: m })
+
+    await conn.sendMessage(m.chat, { react: { text: '✔️', key: m.key } })
+
+  } catch (e) {
+    console.error('Error en spotify:', e.message)
+    await conn.sendMessage(m.chat, { react: { text: '✖️', key: m.key } })
+
+    if (e.message === 'MAX_SIZE') {
+      return conn.reply(m.chat, `ꕥ El audio supera el límite permitido (Máx: ${formatMB(MAX_SIZE)} MB).`, m)
+    }
+    if (e.code === 'ECONNABORTED' || /timeout/i.test(e.message)) {
+      return conn.reply(m.chat, '⚠️ Tiempo de espera agotado al procesar la canción.', m)
+    }
+    return conn.reply(m.chat, `> ✿︎ Ocurrió un error al procesar la canción.\n> *[Detalle: ${e.message}]*`, m)
+  } finally {
+    clearTimeout(lockTimeout)
+    activeDownloads.delete(lockKey)
   }
 }
 
-async function tokens() {
-  try {
-    const response = await axios({
-      method: 'post',
-      url: 'https://accounts.spotify.com/api/token',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Authorization: 'Basic ' + Buffer.from('acc6302297e040aeb6e4ac1fbdfd62c3:0e8439a1280a43aba9a5bc0a16f3f009').toString('base64'),
-      },
-      data: 'grant_type=client_credentials',
-    });
-    return response.data.access_token;
-  } catch (error) {
-    console.error(`Error en tokens: ${error}`);
-    throw new Error('No se pudo obtener el token de acceso');
-  }
-}
+handler.help = ['spotify']
+handler.tags = ['downloader']
+handler.command = ['spotify']
 
-function timestamp(time) {
-  const minutes = Math.floor(time / 60000);
-  const seconds = Math.floor((time % 60000) / 1000);
-  return minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
-}
-
-async function getBuffer(url, options) {
-  try {
-    options = options || {};
-    const res = await axios({
-      method: 'get',
-      url,
-      headers: {
-        DNT: 1,
-        'Upgrade-Insecure-Request': 1,
-      },
-      ...options,
-      responseType: 'arraybuffer',
-    });
-    return res.data;
-  } catch (err) {
-    return err;
-  }
-}
-
-async function getTinyURL(text) {
-  try {
-    let response = await axios.get(`https://tinyurl.com/api-create.php?url=${text}`);
-    return response.data;
-  } catch (error) {
-    return text;
-  }
-}
+export default handler
