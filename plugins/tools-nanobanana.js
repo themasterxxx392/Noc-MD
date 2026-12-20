@@ -153,7 +153,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
   await m.react?.('🕒');
 
   try {
-    const query = { prompt };
+    const payload = { prompt };
 
     if (imgSource) {
       const media = await imgSource.target.download?.();
@@ -161,21 +161,22 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
       const author = global.author ?? global.info?.author ?? 'Platano67';
       const uploadedUrl = await subirAEvogb(media, imgSource.mime, imgSource.fileName, author);
-      query.method = 'url';
-      query.url = uploadedUrl;
+      payload.method = 'url';
+      payload.url = uploadedUrl;
     } else if (urlInput) {
-      query.method = 'url';
-      query.url = urlInput;
+      payload.method = 'url';
+      payload.url = urlInput;
     }
 
-    const searchParams = new URLSearchParams(query);
-    const res = await fetch(`${base}/ai/nanobanana?${searchParams}`, {
-      method: 'GET',
+    const res = await fetch(`${base}/ai/nanobanana`, {
+      method: 'POST',
       headers: {
         'x-api-key': key,
+        'Content-Type': 'application/json',
         'Accept': 'application/json',
         'User-Agent': 'Mozilla/5.0',
       },
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(45000),
     });
 
