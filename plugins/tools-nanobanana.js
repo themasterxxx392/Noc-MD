@@ -121,11 +121,25 @@ function resolverImagenObjetivo(m) {
   return null;
 }
 
+function extraerUrlYPrompt(rawText = '') {
+  const match = rawText.match(/https?:\/\/\S+/i);
+  if (!match) {
+    return { urlInput: '', prompt: rawText.trim() };
+  }
+  const urlInput = match[0].replace(/[)>.,]+$/, '');
+  const prompt = rawText.replace(match[0], ' ').replace(/\s+/g, ' ').trim();
+  return { urlInput, prompt };
+}
+
 const handler = async (m, { conn, args, usedPrefix, command }) => {
-  const prompt = args.join(' ').trim();
+  const rawInput = args.join(' ').trim();
+  const { urlInput, prompt } = extraerUrlYPrompt(rawInput);
+
   if (!prompt) {
     await m.react?.('✖️');
-    return m.reply(`Usa:\n${usedPrefix}${command} <prompt>\nResponde a una imagen para editarla.`);
+    return m.reply(
+      `Usa:\n${usedPrefix}${command} <prompt>\n${usedPrefix}${command} <url_imagen> <prompt>\nResponde a una imagen para editarla.`
+    );
   }
 
   const base = global.info?.evogb?.replace(/\/+$/, '');
@@ -149,6 +163,9 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       const uploadedUrl = await subirAEvogb(media, imgSource.mime, imgSource.fileName, author);
       query.method = 'url';
       query.url = uploadedUrl;
+    } else if (urlInput) {
+      query.method = 'url';
+      query.url = urlInput;
     }
 
     const searchParams = new URLSearchParams(query);
