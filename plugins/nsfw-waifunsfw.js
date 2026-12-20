@@ -1,12 +1,11 @@
-const handler = async (m, { conn, usedPrefix, command }) => {
+const handler = async (m, { conn }) => {
   const base = (global.info?.evogb || 'https://api.evogb.org').replace(/\/+$/, '');
   const key = global.info?.evogbkey || 'evogb-7BKa57hD';
 
   await m.react?.('⏳');
 
   try {
-    const endpoint = `${base}/nsfw/waifu?key=${encodeURIComponent(key)}&source=auto`;
-    const res = await fetch(endpoint, {
+    const res = await fetch(`${base}/nsfw/waifu?key=${encodeURIComponent(key)}&source=auto`, {
       headers: { Accept: 'application/json, image/*' },
     });
 
@@ -36,10 +35,7 @@ const handler = async (m, { conn, usedPrefix, command }) => {
 
     await conn.sendMessage(
       m.chat,
-      {
-        image: mediaBuffer,
-        caption: `✨ *${usedPrefix}${command}*`,
-      },
+      { image: mediaBuffer },
       { quoted: m }
     );
 
