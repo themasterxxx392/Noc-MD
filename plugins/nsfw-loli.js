@@ -12,8 +12,6 @@ let handler = async (m, { conn, usedPrefix, command }) => {
             return;
         }
 
-        const apiUrl = `https://api.evogb.org/nsfw/random/loli?key=evogb-TyswGrUB&type=loli`;
-
         const { data } = await axios.get(apiUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0' },
             timeout: 15000
