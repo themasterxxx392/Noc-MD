@@ -1,4 +1,3 @@
-import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
 import '../config.js';
@@ -110,6 +109,18 @@ async function subirAEvogb(mediaBuffer, mime, nombreOriginal, author) {
   }
 }
 
+function resolverImagenObjetivo(m) {
+  const candidates = [m.quoted, m].filter(Boolean);
+  for (const target of candidates) {
+    const msgObj = target.message?.imageMessage || target.msg || target;
+    const mime = msgObj?.mimetype || (target.mtype === 'imageMessage' ? 'image/jpeg' : '');
+    if (/image\/(png|jpe?g|webp)/i.test(mime)) {
+      return { target, mime, fileName: msgObj?.fileName || '' };
+    }
+  }
+  return null;
+}
+
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   const prompt = args.join(' ').trim();
   if (!prompt) {
@@ -124,38 +135,42 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     return m.reply('Falta configurar global.info.evogb o global.info.evogbkey.');
   }
 
-  const q = m.quoted && /image\/(png|jpe?g|webp)/i.test((m.quoted.msg || m.quoted).mimetype || '')
-    ? m.quoted
-    : /image\/(png|jpe?g|webp)/i.test((m.msg || m).mimetype || '')
-      ? m
-      : null;
-
+  const imgSource = resolverImagenObjetivo(m);
   await m.react?.('🕒');
 
   try {
-    const params = { key, prompt };
+    const query = { prompt };
 
-    if (q) {
-      const media = await q.download?.();
+    if (imgSource) {
+      const media = await imgSource.target.download?.();
       if (!media?.length) throw new Error('No se pudo descargar la imagen citada.');
 
-      const mime = (q.msg || q).mimetype || 'image/jpeg';
-      const nombreOriginal = (q.msg || q).fileName || '';
       const author = global.author ?? global.info?.author ?? 'Platano67';
-
-      const uploadedUrl = await subirAEvogb(media, mime, nombreOriginal, author);
-      params.method = 'url';
-      params.url = uploadedUrl;
+      const uploadedUrl = await subirAEvogb(media, imgSource.mime, imgSource.fileName, author);
+      query.method = 'url';
+      query.url = uploadedUrl;
     }
 
-    const { data } = await axios.get(`${base}/ai/nanobanana`, {
-      params,
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      timeout: 45000,
+    const searchParams = new URLSearchParams(query);
+    const res = await fetch(`${base}/ai/nanobanana?${searchParams}`, {
+      method: 'GET',
+      headers: {
+        'x-api-key': key,
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+      signal: AbortSignal.timeout(45000),
     });
 
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+
+    const data = await res.json();
     const resultUrl = data?.data?.url || data?.url || data?.result?.url;
-    if (!resultUrl) throw new Error('La API no devolvió URL de imagen.');
+    if (!resultUrl) {
+      throw new Error('La API no devolvió URL de imagen.');
+    }
 
     await conn.sendMessage(m.chat, { image: { url: resultUrl } }, { quoted: m });
     await m.react?.('✔️');
