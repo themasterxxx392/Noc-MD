@@ -151,6 +151,15 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       query.url = uploadedUrl;
     }
 
+    console.log('[NB DEBUG]', {
+      hasQuoted: !!m.quoted,
+      quotedMtype: m.quoted?.mtype,
+      quotedKeys: m.quoted ? Object.keys(m.quoted) : [],
+      msgKeys: m.quoted?.msg ? Object.keys(m.quoted.msg) : [],
+      mime: imgSource?.mime || null,
+      query,
+    });
+
     const searchParams = new URLSearchParams(query);
     const res = await fetch(`${base}/ai/nanobanana?${searchParams}`, {
       method: 'GET',
@@ -167,6 +176,8 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     }
 
     const data = await res.json();
+    console.log('[NB DATA]', data);
+
     const resultUrl = data?.data?.url || data?.url || data?.result?.url;
     if (!resultUrl) {
       throw new Error('La API no devolvió URL de imagen.');
