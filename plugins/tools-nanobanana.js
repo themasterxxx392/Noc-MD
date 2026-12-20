@@ -172,7 +172,13 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
       throw new Error('La API no devolvió URL de imagen.');
     }
 
-    await conn.sendMessage(m.chat, { image: { url: resultUrl } }, { quoted: m });
+    const imgRes = await fetch(resultUrl, { signal: AbortSignal.timeout(25000) });
+    if (!imgRes.ok) {
+      throw new Error(`Error al descargar resultado: HTTP ${imgRes.status}`);
+    }
+    const resultBuffer = Buffer.from(await imgRes.arrayBuffer());
+
+    await conn.sendMessage(m.chat, { image: resultBuffer }, { quoted: m });
     await m.react?.('✔️');
   } catch (err) {
     console.error('Error en nanobanana:', err);
