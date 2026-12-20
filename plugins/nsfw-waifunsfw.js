@@ -1,8 +1,8 @@
 const handler = async (m, { conn }) => {
-  const base = (global.info?.evogb || 'https://api.evogb.org').replace(/\/+$/, '');
-  const key = global.info?.evogbkey || 'evogb-7BKa57hD';
+  const base = global.info?.evogb;
+  const key = global.info?.evogbkey;
 
-  await m.react?.('⏳');
+  await m.react?.('🕒');
 
   try {
     const res = await fetch(`${base}/nsfw/waifu?key=${encodeURIComponent(key)}&source=auto`, {
@@ -39,9 +39,9 @@ const handler = async (m, { conn }) => {
       { quoted: m }
     );
 
-    await m.react?.('✅');
+    await m.react?.('✔️');
   } catch (err) {
-    await m.react?.('❌');
+    await m.react?.('✖️');
     await m.reply(`No se pudo obtener la imagen (${err.message}).`);
   }
 };
