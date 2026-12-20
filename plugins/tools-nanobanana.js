@@ -91,7 +91,7 @@ async function subirDirecto(filePath, mime, fileName, author) {
 
 async function subirAEvogb(mediaBuffer, mime, nombreOriginal, author) {
   const ext = detectarExtension(mime, nombreOriginal);
-  const filePath = path.join(tmpDir, `nanobanana_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
+  const filePath = path.join(tmpDir, `nbimg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
 
   try {
     await fs.promises.writeFile(filePath, mediaBuffer);
@@ -138,7 +138,7 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
   if (!prompt) {
     await m.react?.('✖️');
     return m.reply(
-      `Usa:\n${usedPrefix}${command} <prompt>\n${usedPrefix}${command} <url_imagen> <prompt>\nResponde a una imagen para editarla.`
+      `Responde a una imagen o pasa un enlace:\n${usedPrefix}${command} <prompt>\n${usedPrefix}${command} <url_imagen> <prompt>`
     );
   }
 
@@ -150,33 +150,37 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
   }
 
   const imgSource = resolverImagenObjetivo(m);
+  let targetUrl = urlInput;
+
+  if (!imgSource && !targetUrl) {
+    await m.react?.('✖️');
+    return m.reply(`Este comando es solo para editar: responde a una imagen o incluye una URL con *${usedPrefix}${command}*.`);
+  }
+
   await m.react?.('🕒');
 
   try {
-    const payload = { prompt };
-
     if (imgSource) {
       const media = await imgSource.target.download?.();
       if (!media?.length) throw new Error('No se pudo descargar la imagen citada.');
 
       const author = global.author ?? global.info?.author ?? 'Platano67';
-      const uploadedUrl = await subirAEvogb(media, imgSource.mime, imgSource.fileName, author);
-      payload.method = 'url';
-      payload.url = uploadedUrl;
-    } else if (urlInput) {
-      payload.method = 'url';
-      payload.url = urlInput;
+      targetUrl = await subirAEvogb(media, imgSource.mime, imgSource.fileName, author);
     }
 
-    const res = await fetch(`${base}/ai/nanobanana`, {
-      method: 'POST',
+    const query = new URLSearchParams({
+      method: 'url',
+      url: targetUrl,
+      prompt,
+    });
+
+    const res = await fetch(`${base}/ai/nanobanana?${query}`, {
+      method: 'GET',
       headers: {
         'x-api-key': key,
-        'Content-Type': 'application/json',
         'Accept': 'application/json',
         'User-Agent': 'Mozilla/5.0',
       },
-      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(45000),
     });
 
@@ -199,14 +203,14 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     await conn.sendMessage(m.chat, { image: resultBuffer }, { quoted: m });
     await m.react?.('✔️');
   } catch (err) {
-    console.error('Error en nanobanana:', err);
+    console.error('Error en nbimg:', err);
     await m.react?.('✖️');
     await m.reply(`Error: ${err.message}`);
   }
 };
 
-handler.help = ['nanobanana <prompt>'];
+handler.help = ['nbedit <prompt>'];
 handler.tags = ['ai'];
-handler.command = ['nanobanana', 'nb'];
+handler.command = ['nbedit', 'nbimg', 'img2img'];
 
 export default handler;
