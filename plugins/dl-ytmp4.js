@@ -15,6 +15,28 @@ const LOCK_TTL_MS = 5 * 60 * 1000
 const ES_LINK = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\/\S+/i
 
 const formatMB = (bytes) => (bytes / (1024 * 1024)).toFixed(2)
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+
+async function resolverConReintentos(url, quality, retries = 2) {
+  let lastErr
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const r = await axios.get(API, {
+        params: { action: 'download', url, quality, type: 'video', bitrate: 128 },
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        timeout: 120000
+      })
+      return r.data
+    } catch (err) {
+      lastErr = err
+      const status = err.response?.status
+      const esReintentable = !status || status >= 500 || status === 429
+      if (!esReintentable || attempt === retries) break
+      await sleep(1500 * (attempt + 1))
+    }
+  }
+  throw lastErr
+}
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
   const fuente = text?.trim() || m.quoted?.text || ''
@@ -38,11 +60,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
   try {
     let res
     try {
-      const r = await axios.get(API, {
-        params: { action: 'download', url: input, quality: pedida, type: 'video', bitrate: 128 },
-        timeout: 120000
-      })
-      res = r.data
+      res = await resolverConReintentos(input, pedida, 2)
     } catch (err) {
       throw new Error(`[paso 1/2: resolver video] ${err.response ? `HTTP ${err.response.status}` : err.message}`)
     }
