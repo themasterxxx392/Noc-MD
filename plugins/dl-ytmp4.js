@@ -6,7 +6,6 @@ import { pipeline } from 'stream/promises'
 
 const API = 'https://api.omegatech.app/api/download/YouTube'
 const MAX_SIZE = 500 * 1024 * 1024
-const VIDEO_MAX = 80 * 1024 * 1024
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
 const activeDownloads = new Set()
@@ -125,19 +124,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
     const nombre = String(d.title || 'video').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'video'
 
-    if (real <= VIDEO_MAX) {
-      await conn.sendMessage(m.chat, {
-        video: { url: tmpPath },
-        mimetype: 'video/mp4',
-        fileName: `${nombre}.mp4`
-      }, { quoted: m })
-    } else {
-      await conn.sendMessage(m.chat, {
-        document: { url: tmpPath },
-        mimetype: 'video/mp4',
-        fileName: `${nombre}.mp4`
-      }, { quoted: m })
-    }
+    await conn.sendMessage(m.chat, {
+      document: { url: tmpPath },
+      mimetype: 'video/mp4',
+      fileName: `${nombre}.mp4`
+    }, { quoted: m })
 
     await conn.sendMessage(m.chat, { react: { text: '✔️', key: m.key } })
 
