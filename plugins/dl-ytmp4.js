@@ -5,7 +5,7 @@ import path from 'path'
 import { pipeline } from 'stream/promises'
 
 const API = 'https://api.omegatech.app/api/download/YouTube'
-const MAX_SIZE = 500 * 1024 * 1024
+const MAX_SIZE = 600 * 1024 * 1024
 const VIDEO_MAX = 80 * 1024 * 1024
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
