@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { pipeline } from 'stream/promises'
 
-const API = 'https://api.omegatech.app/api/download/YouTube'
+const API = 'https://api.omegatech.app/api/download/yt-dl'
 const MAX_SIZE = 600 * 1024 * 1024
 const VIDEO_MAX = 80 * 1024 * 1024
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -17,12 +17,12 @@ const ES_LINK = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\/\S+/i
 const formatMB = (bytes) => (bytes / (1024 * 1024)).toFixed(2)
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
-async function resolverConReintentos(url, quality, retries = 2) {
+async function resolverConReintentos(url, qualityHeight, retries = 2) {
   let lastErr
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const r = await axios.get(API, {
-        params: { action: 'download', url, quality, type: 'video', bitrate: 128 },
+        params: { action: 'download', url, quality: `${qualityHeight}p` },
         headers: { 'User-Agent': UA, Accept: 'application/json' },
         timeout: 120000
       })
@@ -36,6 +36,11 @@ async function resolverConReintentos(url, quality, retries = 2) {
     }
   }
   throw lastErr
+}
+
+function parseHeight(q = '') {
+  const m = String(q).match(/(\d{3,4})/)
+  return m ? Number(m[1]) : 0
 }
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
@@ -70,19 +75,44 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       throw new Error('[paso 1/2] La API no devolvió resultados para este video.')
     }
 
-    const disponibles = (d.videoFormats || [])
-      .filter(f => f.downloadUrl)
-      .map(f => ({ height: Number(f.height), url: f.downloadUrl, size: Number(f.sizeBytes) || 0, label: f.label || `${f.height}p` }))
+    const disponibles = []
 
-    if (d.video?.downloadUrl && !disponibles.some(f => f.url === d.video.downloadUrl)) {
-      disponibles.push({ height: Number(d.video.quality), url: d.video.downloadUrl, size: Number(d.video.sizeBytes) || 0, label: d.video.label || `${d.video.quality}p` })
+    if (d.downloadUrl) {
+      disponibles.push({
+        height: parseHeight(d.selectedQuality) || pedida,
+        url: d.downloadUrl,
+        size: Number(d.selectedSize) || 0,
+        label: d.selectedQuality || `${pedida}p`
+      })
     }
 
-    disponibles.sort((a, b) => b.height - a.height)
+    for (const item of (d.allMedias || [])) {
+      if (!item?.url) continue
+      if (disponibles.some(f => f.url === item.url)) continue
+      disponibles.push({
+        height: parseHeight(item.quality),
+        url: item.url,
+        size: Number(item.sizeBytes) || 0,
+        label: item.quality || 'video'
+      })
+    }
+
+    for (const f of (d.videoFormats || [])) {
+      if (!f?.downloadUrl) continue
+      if (disponibles.some(x => x.url === f.downloadUrl)) continue
+      disponibles.push({
+        height: Number(f.height) || parseHeight(f.label),
+        url: f.downloadUrl,
+        size: Number(f.sizeBytes) || 0,
+        label: f.label || `${f.height}p`
+      })
+    }
 
     if (!disponibles.length) {
       throw new Error('[paso 1/2] La API no devolvió ninguna calidad disponible.')
     }
+
+    disponibles.sort((a, b) => b.height - a.height)
 
     const dentro = disponibles.filter(f => !f.size || f.size <= MAX_SIZE)
     if (!dentro.length) throw new Error('MAX_SIZE')
@@ -91,11 +121,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
     const txt = `*[ YOUTUBE MP4 ]*\n\n` +
                 `> ❒ *Título:* ${d.title || '-'}\n` +
-                `> ❒ *Canal:* ${d.channel || '-'}\n` +
-                `> ❒ *Duración:* ${d.durationLabel || '-'}\n` +
+                `> ❒ *Canal:* ${d.author || d.channel || '-'}\n` +
+                `> ❒ *Duración:* ${d.duration || d.durationLabel || '-'}\n` +
                 `> ❒ *Calidad:* ${elegido.label}\n` +
                 `> ❒ *Peso:* ${elegido.size ? `${formatMB(elegido.size)} MB` : '-'}\n` +
-                `> ❒ *Link:* ${d.url || input}\n\n` +
+                `> ❒ *Link:* ${input}\n\n` +
                 `⏳ _Descargando video..._`
 
     if (d.thumbnail) {
@@ -141,7 +171,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       throw new Error('El servidor devolvió una respuesta inválida (el enlace pudo expirar).')
     }
 
-    const nombre = String(d.title || 'video').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'video'
+    const nombre = String(d.title || d.fileName || 'video').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'video'
 
     if (real <= VIDEO_MAX) {
       await conn.sendMessage(m.chat, {
