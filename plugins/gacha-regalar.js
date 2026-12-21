@@ -64,7 +64,7 @@ const handler = async (m, { conn, text, participants }) => {
   }
 }
 
-handler.help = ['regalar]
+handler.help = ['regalar']
 handler.tags = ['gacha']
 handler.command = ['regalar']
 
