@@ -4,7 +4,8 @@ import os from 'os'
 import path from 'path'
 import { pipeline } from 'stream/promises'
 
-const API = 'https://api.omegatech.app/api/download/YouTube'
+const API_PRIMARY = 'https://api.omegatech.app/api/download/YouTube'
+const API_FALLBACK = 'https://api.omegatech.app/api/download/yt-dl'
 const MAX_SIZE = 500 * 1024 * 1024
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
@@ -14,16 +15,130 @@ const LOCK_TTL_MS = 5 * 60 * 1000
 const ES_LINK = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\/\S+/i
 
 const formatMB = (bytes) => (bytes / (1024 * 1024)).toFixed(2)
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+
+function parseHeight(q) {
+  const m = String(q || '').match(/(\d{3,4})/)
+  return m ? Number(m[1]) : 0
+}
+
+function extraerClen(url) {
+  try {
+    const u = new URL(url)
+    const clen = Number(u.searchParams.get('clen'))
+    return Number.isFinite(clen) && clen > 0 ? clen : 0
+  } catch {
+    return 0
+  }
+}
+
+async function obtenerCanalOEmbed(url) {
+  try {
+    const { data } = await axios.get('https://www.youtube.com/oembed', {
+      params: { url: url, format: 'json' },
+      headers: { 'User-Agent': UA },
+      timeout: 8000
+    })
+    return data && data.author_name ? data.author_name : null
+  } catch {
+    return null
+  }
+}
+
+async function consultarPrimary(input, pedida) {
+  const r = await axios.get(API_PRIMARY, {
+    params: { action: 'download', url: input, quality: pedida, type: 'video', bitrate: 128 },
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    timeout: 120000
+  })
+  const res = r.data
+  const d = res && res.data
+  if (!res || !res.success || !d) return null
+
+  const disponibles = []
+  const vFormats = Array.isArray(d.videoFormats) ? d.videoFormats : []
+  for (let i = 0; i < vFormats.length; i++) {
+    const f = vFormats[i]
+    if (!f || !f.downloadUrl) continue
+    disponibles.push({
+      height: Number(f.height) || parseHeight(f.label),
+      url: f.downloadUrl,
+      size: Number(f.sizeBytes) || extraerClen(f.downloadUrl),
+      label: f.label || (f.height ? `${f.height}p` : `${pedida}p`)
+    })
+  }
+  if (d.video && d.video.downloadUrl && !disponibles.some(f => f.url === d.video.downloadUrl)) {
+    disponibles.push({
+      height: Number(d.video.quality) || parseHeight(d.video.label),
+      url: d.video.downloadUrl,
+      size: Number(d.video.sizeBytes) || extraerClen(d.video.downloadUrl),
+      label: d.video.label || (d.video.quality ? `${d.video.quality}p` : `${pedida}p`)
+    })
+  }
+
+  return {
+    title: d.title || '-',
+    channel: d.channel || d.author || null,
+    duration: d.durationLabel || d.duration || '-',
+    thumbnail: d.thumbnail || null,
+    link: d.url || input,
+    disponibles: disponibles
+  }
+}
+
+async function consultarFallback(input, pedida) {
+  const r = await axios.get(API_FALLBACK, {
+    params: { action: 'download', url: input, quality: `${pedida}p` },
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    timeout: 120000
+  })
+  const res = r.data
+  const d = res && res.data
+  if (!res || !res.success || !d) return null
+
+  const disponibles = []
+  if (d.downloadUrl) {
+    disponibles.push({
+      height: parseHeight(d.selectedQuality) || pedida,
+      url: d.downloadUrl,
+      size: Number(d.selectedSize) || Number(d.sizeBytes) || extraerClen(d.downloadUrl),
+      label: d.selectedQuality || `${pedida}p`
+    })
+  }
+  const medias = Array.isArray(d.allMedias) ? d.allMedias : []
+  for (let i = 0; i < medias.length; i++) {
+    const item = medias[i]
+    if (!item || !item.url) continue
+    if (disponibles.some(f => f.url === item.url)) continue
+    disponibles.push({
+      height: parseHeight(item.quality),
+      url: item.url,
+      size: Number(item.sizeBytes) || extraerClen(item.url),
+      label: item.quality || `${pedida}p`
+    })
+  }
+
+  return {
+    title: d.title || d.fileName || '-',
+    channel: d.author || d.channel || null,
+    duration: d.duration || d.durationLabel || '-',
+    thumbnail: d.thumbnail || null,
+    link: input,
+    disponibles: disponibles
+  }
+}
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
-  const fuente = text?.trim() || m.quoted?.text || ''
-  const input = (fuente.match(/https?:\/\/\S+/) || [])[0]
+  const fuente = (text ? text.trim() : '') || (m.quoted && m.quoted.text ? m.quoted.text : '') || ''
+  const matchUrl = fuente.match(/https?:\/\/\S+/)
+  const input = matchUrl ? matchUrl[0] : ''
 
   if (!input || !ES_LINK.test(input)) {
     return conn.reply(m.chat, `❖ Ingresa un enlace de YouTube.\n\n*Ejemplos:*\n\`${usedPrefix + command} https://youtube.com/watch?v=xxxxxxxxxxx\`\n\`${usedPrefix + command} https://youtu.be/xxxxxxxxxxx 720\`\n\n> Calidades: 144, 240, 360, 480 (por defecto), 720 y 1080.`, m)
   }
 
-  const pedida = Number((fuente.replace(input, '').match(/\b(144|240|360|480|720|1080)p?\b/) || [])[1]) || 480
+  const matchQ = fuente.replace(input, '').match(/\b(144|240|360|480|720|1080)p?\b/)
+  const pedida = matchQ ? Number(matchQ[1]) : 480
 
   const lockKey = `${m.chat}:${input}`
   if (activeDownloads.has(lockKey)) return
@@ -35,32 +150,33 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
   let tmpPath = null
 
   try {
-    let res
-    try {
-      const r = await axios.get(API, {
-        params: { action: 'download', url: input, quality: pedida, type: 'video', bitrate: 128 },
-        timeout: 120000
-      })
-      res = r.data
-    } catch (err) {
-      throw new Error(`[paso 1/2: resolver video] ${err.response ? `HTTP ${err.response.status}` : err.message}`)
+    let info = null
+    let lastErr = null
+
+    for (let i = 0; i < 2; i++) {
+      try {
+        info = await consultarPrimary(input, pedida)
+        if (info && info.disponibles.length) break
+      } catch (err) {
+        lastErr = err
+        await sleep(1500)
+      }
     }
 
-    const d = res?.data
-    if (!res?.success || !d) {
-      throw new Error('[paso 1/2] La API no devolvió resultados para este video.')
+    if (!info || !info.disponibles.length) {
+      try {
+        info = await consultarFallback(input, pedida)
+      } catch (err) {
+        lastErr = err
+      }
     }
 
-    const disponibles = (d.videoFormats || [])
-      .filter(f => f.downloadUrl)
-      .map(f => ({ height: Number(f.height), url: f.downloadUrl, size: Number(f.sizeBytes) || 0, label: f.label || `${f.height}p` }))
-
-    if (d.video?.downloadUrl && !disponibles.some(f => f.url === d.video.downloadUrl)) {
-      disponibles.push({ height: Number(d.video.quality), url: d.video.downloadUrl, size: Number(d.video.sizeBytes) || 0, label: d.video.label || `${d.video.quality}p` })
+    if (!info) {
+      const status = lastErr && lastErr.response ? `HTTP ${lastErr.response.status}` : (lastErr ? lastErr.message : 'Sin respuesta')
+      throw new Error(`[paso 1/2: resolver video] ${status}`)
     }
 
-    disponibles.sort((a, b) => b.height - a.height)
-
+    const disponibles = info.disponibles.slice().sort((a, b) => b.height - a.height)
     if (!disponibles.length) {
       throw new Error('[paso 1/2] La API no devolvió ninguna calidad disponible.')
     }
@@ -69,18 +185,19 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     if (!dentro.length) throw new Error('MAX_SIZE')
 
     const elegido = dentro.find(f => f.height <= pedida) || dentro[dentro.length - 1]
+    const canal = info.channel || (await obtenerCanalOEmbed(input)) || '-'
 
     const txt = `*[ YOUTUBE MP4 ]*\n\n` +
-                `> ❒ *Título:* ${d.title || '-'}\n` +
-                `> ❒ *Canal:* ${d.channel || '-'}\n` +
-                `> ❒ *Duración:* ${d.durationLabel || '-'}\n` +
+                `> ❒ *Título:* ${info.title}\n` +
+                `> ❒ *Canal:* ${canal}\n` +
+                `> ❒ *Duración:* ${info.duration}\n` +
                 `> ❒ *Calidad:* ${elegido.label}\n` +
                 `> ❒ *Peso:* ${elegido.size ? `${formatMB(elegido.size)} MB` : '-'}\n` +
-                `> ❒ *Link:* ${d.url || input}\n\n` +
+                `> ❒ *Link:* ${info.link}\n\n` +
                 `⏳ _Descargando video..._`
 
-    if (d.thumbnail) {
-      await conn.sendMessage(m.chat, { image: { url: d.thumbnail }, caption: txt }, { quoted: m }).catch(() => conn.reply(m.chat, txt, m))
+    if (info.thumbnail) {
+      await conn.sendMessage(m.chat, { image: { url: info.thumbnail }, caption: txt }, { quoted: m }).catch(() => conn.reply(m.chat, txt, m))
     } else {
       await conn.reply(m.chat, txt, m)
     }
@@ -90,17 +207,23 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     try {
       const resp = await axios.get(elegido.url, {
         responseType: 'stream',
-        headers: { 'User-Agent': UA },
-        timeout: 120000,
+        headers: {
+          'User-Agent': UA,
+          'Referer': 'https://www.youtube.com/',
+          'Origin': 'https://www.youtube.com'
+        },
+        timeout: 180000,
         maxRedirects: 5
       })
 
-      if (String(resp.headers['content-type'] || '').includes('text/html') || String(resp.headers['content-type'] || '').includes('json')) {
+      const ct = String((resp.headers && resp.headers['content-type']) || '')
+      if (ct.includes('text/html') || ct.includes('application/json')) {
         resp.data.destroy()
         throw new Error('El servidor devolvió una respuesta inválida (el enlace pudo expirar).')
       }
 
-      if (Number(resp.headers['content-length']) > MAX_SIZE) {
+      const clHeader = Number(resp.headers && resp.headers['content-length'])
+      if (clHeader > MAX_SIZE) {
         resp.data.destroy()
         throw new Error('MAX_SIZE')
       }
@@ -122,7 +245,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
       throw new Error('El servidor devolvió una respuesta inválida (el enlace pudo expirar).')
     }
 
-    const nombre = String(d.title || 'video').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'video'
+    const nombre = String(info.title || 'video').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'video'
 
     await conn.sendMessage(m.chat, {
       document: { url: tmpPath },
