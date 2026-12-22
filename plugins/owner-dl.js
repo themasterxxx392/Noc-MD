@@ -8,9 +8,10 @@ import * as cheerio from 'cheerio'
 
 const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
-const TARGET_ALTO = 8000
-const MIN_PASO = 5000
+const TARGET_ALTO = 9000
+const MIN_PASO = 7000
 const MAX_PASO = 12000
+const UMBRAL_HUECO = 22
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
@@ -64,7 +65,6 @@ async function detectarFilasHueco(inPath, width, height) {
       }
       const mean = sum / sampleW
       const variance = Math.max(0, (sumSq / sampleW) - (mean * mean))
-      // Penaliza varianza alta (bordes/rostros) y premia franjas uniformes (claras u oscuras)
       const edgeBonus = (mean > 235 || mean < 20) ? -40 : 0
       scores[sy] = variance + edgeBonus
     }
@@ -82,18 +82,17 @@ function elegirCorte(yActual, height, mapa) {
   const minY = yActual + MIN_PASO
   const maxY = Math.min(height - 200, yActual + MAX_PASO)
   if (!mapa || maxY <= minY) {
-    return Math.min(height, yActual + TARGET_ALTO)
+    return height
   }
 
   const sStart = Math.max(1, Math.floor(minY / mapa.scaleY))
   const sEnd = Math.min(mapa.sampleH - 2, Math.ceil(maxY / mapa.scaleY))
-  if (sEnd <= sStart) return Math.min(height, yActual + TARGET_ALTO)
+  if (sEnd <= sStart) return height
 
   let mejorScore = Infinity
-  let mejorSy = Math.round((yActual + TARGET_ALTO) / mapa.scaleY)
+  let mejorSy = -1
 
   for (let sy = sStart; sy <= sEnd; sy++) {
-    // Promedio de 3 filas para evitar cortes en líneas finas sueltas
     const s = (mapa.scores[sy - 1] + mapa.scores[sy] + mapa.scores[sy + 1]) / 3
     if (s < mejorScore) {
       mejorScore = s
@@ -101,9 +100,13 @@ function elegirCorte(yActual, height, mapa) {
     }
   }
 
+  if (mejorSy < 0 || mejorScore > UMBRAL_HUECO) {
+    return height
+  }
+
   const corte = Math.round(mejorSy * mapa.scaleY)
   if (corte <= yActual + 300 || corte >= height) {
-    return Math.min(height, yActual + TARGET_ALTO)
+    return height
   }
   return corte
 }
@@ -127,8 +130,11 @@ async function dividirTiraPorHuecos(buf, dir) {
     while (y < dims.height) {
       const corteY = elegirCorte(y, dims.height, mapa)
       const h = Math.max(1, corteY - y)
-      const outPath = path.join(dir, `part_${id}_${idx++}.jpg`)
+      if (y === 0 && corteY === dims.height) {
+        return [{ buf: buf, width: dims.width, height: dims.height }]
+      }
 
+      const outPath = path.join(dir, `part_${id}_${idx++}.jpg`)
       await execFileAsync('ffmpeg', [
         '-y',
         '-i', inPath,
