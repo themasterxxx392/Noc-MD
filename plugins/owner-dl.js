@@ -1,10 +1,14 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import axios from 'axios'
 import * as cheerio from 'cheerio'
 
+const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
+const MAX_ALTO_PAGINA = 1400
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
@@ -29,6 +33,44 @@ function leerDimensionesJpeg(buf) {
     i += 2 + len
   }
   return { width: 736, height: 736 }
+}
+
+async function dividirTiraJpeg(buf, dir) {
+  const dims = leerDimensionesJpeg(buf)
+  if (dims.height <= MAX_ALTO_PAGINA) {
+    return [{ buf: buf, width: dims.width, height: dims.height }]
+  }
+
+  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  const inPath = path.join(dir, `in_${id}.jpg`)
+  await fs.promises.writeFile(inPath, buf)
+
+  const partes = []
+  try {
+    for (let y = 0; y < dims.height; y += MAX_ALTO_PAGINA) {
+      const h = Math.min(MAX_ALTO_PAGINA, dims.height - y)
+      const outPath = path.join(dir, `part_${id}_${y}.jpg`)
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-i', inPath,
+        '-vf', `crop=${dims.width}:${h}:0:${y}`,
+        '-q:v', '4',
+        outPath
+      ], { timeout: 30000 })
+      const pBuf = await fs.promises.readFile(outPath)
+      if (pBuf.length > 500) {
+        const pDims = leerDimensionesJpeg(pBuf)
+        partes.push({ buf: pBuf, width: pDims.width, height: pDims.height })
+      }
+      await fs.promises.unlink(outPath).catch(() => {})
+    }
+  } catch {
+    return [{ buf: buf, width: dims.width, height: dims.height }]
+  } finally {
+    await fs.promises.unlink(inPath).catch(() => {})
+  }
+
+  return partes.length ? partes : [{ buf: buf, width: dims.width, height: dims.height }]
 }
 
 function construirPdfDesdeJpegs(jpegs) {
@@ -69,20 +111,8 @@ function construirPdfDesdeJpegs(jpegs) {
     })
   }
 
-  objs.push({
-    id: 1,
-    header: `<< /Type /Catalog /Pages 2 0 R >>`,
-    body: null,
-    footer: ''
-  })
-
-  objs.push({
-    id: 2,
-    header: `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`,
-    body: null,
-    footer: ''
-  })
-
+  objs.push({ id: 1, header: `<< /Type /Catalog /Pages 2 0 R >>`, body: null, footer: '' })
+  objs.push({ id: 2, header: `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`, body: null, footer: '' })
   objs.sort((a, b) => a.id - b.id)
 
   const parts = [Buffer.from('%PDF-1.4\n', 'latin1')]
@@ -134,9 +164,7 @@ async function getChapterData(url, chapterNumber) {
   const imageUrls = []
   $('.reading-content img, .page-break img, .chapter-content img, .entry-content img').each((_, el) => {
     const src = $(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src') || $(el).attr('srcset')
-    if (src) {
-      imageUrls.push(src.split(',')[0].trim().split(' ')[0])
-    }
+    if (src) imageUrls.push(src.split(',')[0].trim().split(' ')[0])
   })
 
   if (imageUrls.length === 0) {
@@ -158,15 +186,14 @@ async function getChapterData(url, chapterNumber) {
   return { title: title || `Capítulo ${chapterNumber}`, images: cleanUrls }
 }
 
-async function downloadPage(imageUrl) {
+async function downloadPage(imageUrl, workDir) {
   try {
     const res = await axios.get(imageUrl, { responseType: 'arraybuffer', headers: HEADERS, timeout: 25000 })
     const buf = Buffer.from(res.data)
-    if (!buf.length) return null
-    const dims = leerDimensionesJpeg(buf)
-    return { buf: buf, width: dims.width, height: dims.height }
+    if (!buf.length) return []
+    return await dividirTiraJpeg(buf, workDir)
   } catch {
-    return null
+    return []
   }
 }
 
@@ -180,7 +207,7 @@ async function mapWithConcurrency(items, limit, mapper) {
       try {
         results[current] = await mapper(items[current], current)
       } catch {
-        results[current] = null
+        results[current] = []
       }
     }
   }
@@ -263,7 +290,8 @@ const handler = async (m, { conn, args, command }) => {
   locks.add(lockKey)
 
   await conn.sendMessage(m.chat, { react: { text: '🕒', key: m.key } })
-  const outPath = path.join(os.tmpdir(), `dragon_${Date.now()}.pdf`)
+  const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dragon_'))
+  const outPath = path.join(workDir, 'out.pdf')
 
   try {
     const collected = []
@@ -273,36 +301,30 @@ const handler = async (m, { conn, args, command }) => {
     if (rangeMatch) {
       const start = parseFloat(rangeMatch[1])
       const end = parseFloat(rangeMatch[2])
-      if (start > end) {
-        throw new Error('El rango inicial no puede ser mayor al final')
-      }
+      if (start > end) throw new Error('El rango inicial no puede ser mayor al final')
       labelCap = `Del ${start} al ${end}`
 
       for (let chapNum = start; chapNum <= end; chapNum++) {
         const { title, images } = await getChapterData(url, chapNum)
         if (!images || !images.length) continue
         seriesTitleName = title.replace(/\s*-\s*Cap[ií]tulo.*$/i, '').trim()
-        const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
+        const pages = await mapWithConcurrency(images, CONCURRENCY, (imgUrl) => downloadPage(imgUrl, workDir))
         for (let i = 0; i < pages.length; i++) {
-          if (pages[i]) collected.push(pages[i])
+          for (let j = 0; j < pages[i].length; j++) collected.push(pages[i][j])
         }
       }
     } else {
       labelCap = `${targetChapterNumber}`
       const { title, images } = await getChapterData(url, targetChapterNumber)
-      if (!images || !images.length) {
-        throw new Error('No se encontraron imágenes en el capítulo')
-      }
+      if (!images || !images.length) throw new Error('No se encontraron imágenes en el capítulo')
       seriesTitleName = title
-      const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
+      const pages = await mapWithConcurrency(images, CONCURRENCY, (imgUrl) => downloadPage(imgUrl, workDir))
       for (let i = 0; i < pages.length; i++) {
-        if (pages[i]) collected.push(pages[i])
+        for (let j = 0; j < pages[i].length; j++) collected.push(pages[i][j])
       }
     }
 
-    if (!collected.length) {
-      throw new Error('No se pudo descargar ninguna página')
-    }
+    if (!collected.length) throw new Error('No se pudo descargar ninguna página')
 
     const pdfBuf = construirPdfDesdeJpegs(collected)
     await fs.promises.writeFile(outPath, pdfBuf)
@@ -324,7 +346,7 @@ const handler = async (m, { conn, args, command }) => {
     await m.reply(`> ✿︎ Ocurrió un error al generar el PDF.\n> *[Detalle: ${error.message || error}]*`)
   } finally {
     locks.delete(lockKey)
-    await fs.promises.unlink(outPath).catch(() => {})
+    await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
