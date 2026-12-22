@@ -1,16 +1,10 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFile } from 'child_process'
-import { promisify } from 'util'
 import axios from 'axios'
 import * as cheerio from 'cheerio'
 
-const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
-const TARGET_ALTO = 3600
-const MIN_PASO = 1800
-const MAX_PASO = 4800
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
@@ -35,130 +29,6 @@ function leerDimensionesJpeg(buf) {
     i += 2 + len
   }
   return { width: 736, height: 736 }
-}
-
-async function detectarFilasHueco(inPath, width, height) {
-  const sampleW = 64
-  const sampleH = Math.max(64, Math.min(4000, Math.round((height * sampleW) / Math.max(1, width))))
-  try {
-    const { stdout } = await execFileAsync('ffmpeg', [
-      '-v', 'error',
-      '-i', inPath,
-      '-vf', `scale=${sampleW}:${sampleH},format=gray`,
-      '-f', 'rawvideo',
-      '-'
-    ], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 25000 })
-
-    const raw = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout)
-    if (raw.length < sampleW * sampleH) return null
-
-    const rowMeans = new Float64Array(sampleH)
-    const rowVars = new Float64Array(sampleH)
-
-    for (let sy = 0; sy < sampleH; sy++) {
-      const base = sy * sampleW
-      let sum = 0
-      let sumSq = 0
-      for (let sx = 0; sx < sampleW; sx++) {
-        const v = raw[base + sx]
-        sum += v
-        sumSq += v * v
-      }
-      const mean = sum / sampleW
-      rowMeans[sy] = mean
-      rowVars[sy] = Math.max(0, (sumSq / sampleW) - (mean * mean))
-    }
-
-    const scores = new Float64Array(sampleH)
-    for (let sy = 0; sy < sampleH; sy++) {
-      const prev = sy > 0 ? rowMeans[sy - 1] : rowMeans[sy]
-      const next = sy + 1 < sampleH ? rowMeans[sy + 1] : rowMeans[sy]
-      const delta = (Math.abs(rowMeans[sy] - prev) + Math.abs(next - rowMeans[sy])) * 0.5
-      scores[sy] = rowVars[sy] + (delta * 18)
-    }
-
-    return { scores: scores, sampleH: sampleH, scaleY: height / sampleH }
-  } catch {
-    return null
-  }
-}
-
-function elegirCorte(yActual, height, mapa) {
-  const restante = height - yActual
-  if (restante <= MAX_PASO) return height
-
-  const minY = yActual + MIN_PASO
-  const maxY = Math.min(height - 200, yActual + MAX_PASO)
-  if (!mapa || maxY <= minY) {
-    return Math.min(height, yActual + TARGET_ALTO)
-  }
-
-  const sStart = Math.max(1, Math.floor(minY / mapa.scaleY))
-  const sEnd = Math.min(mapa.sampleH - 2, Math.ceil(maxY / mapa.scaleY))
-  if (sEnd <= sStart) return Math.min(height, yActual + TARGET_ALTO)
-
-  let mejorScore = Infinity
-  let mejorSy = Math.round((yActual + TARGET_ALTO) / mapa.scaleY)
-
-  for (let sy = sStart; sy <= sEnd; sy++) {
-    const s = (mapa.scores[sy - 1] + mapa.scores[sy] + mapa.scores[sy + 1]) / 3
-    if (s < mejorScore) {
-      mejorScore = s
-      mejorSy = sy
-    }
-  }
-
-  const corte = Math.round(mejorSy * mapa.scaleY)
-  if (corte <= yActual + 300 || corte >= height) {
-    return Math.min(height, yActual + TARGET_ALTO)
-  }
-  return corte
-}
-
-async function dividirTiraPorHuecos(buf, dir) {
-  const dims = leerDimensionesJpeg(buf)
-  if (dims.height <= MAX_PASO) {
-    return [{ buf: buf, width: dims.width, height: dims.height }]
-  }
-
-  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-  const inPath = path.join(dir, `in_${id}.jpg`)
-  await fs.promises.writeFile(inPath, buf)
-
-  const partes = []
-  try {
-    const mapa = await detectarFilasHueco(inPath, dims.width, dims.height)
-    let y = 0
-    let idx = 0
-
-    while (y < dims.height) {
-      const corteY = elegirCorte(y, dims.height, mapa)
-      const h = Math.max(1, corteY - y)
-      const outPath = path.join(dir, `part_${id}_${idx++}.jpg`)
-
-      await execFileAsync('ffmpeg', [
-        '-y',
-        '-i', inPath,
-        '-vf', `crop=${dims.width}:${h}:0:${y}`,
-        '-q:v', '4',
-        outPath
-      ], { timeout: 30000 })
-
-      const pBuf = await fs.promises.readFile(outPath)
-      if (pBuf.length > 500) {
-        const pDims = leerDimensionesJpeg(pBuf)
-        partes.push({ buf: pBuf, width: pDims.width, height: pDims.height })
-      }
-      await fs.promises.unlink(outPath).catch(() => {})
-      y = corteY
-    }
-  } catch {
-    return [{ buf: buf, width: dims.width, height: dims.height }]
-  } finally {
-    await fs.promises.unlink(inPath).catch(() => {})
-  }
-
-  return partes.length ? partes : [{ buf: buf, width: dims.width, height: dims.height }]
 }
 
 function construirPdfDesdeJpegs(jpegs) {
@@ -199,8 +69,20 @@ function construirPdfDesdeJpegs(jpegs) {
     })
   }
 
-  objs.push({ id: 1, header: `<< /Type /Catalog /Pages 2 0 R >>`, body: null, footer: '' })
-  objs.push({ id: 2, header: `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`, body: null, footer: '' })
+  objs.push({
+    id: 1,
+    header: `<< /Type /Catalog /Pages 2 0 R >>`,
+    body: null,
+    footer: ''
+  })
+
+  objs.push({
+    id: 2,
+    header: `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`,
+    body: null,
+    footer: ''
+  })
+
   objs.sort((a, b) => a.id - b.id)
 
   const parts = [Buffer.from('%PDF-1.4\n', 'latin1')]
@@ -252,7 +134,9 @@ async function getChapterData(url, chapterNumber) {
   const imageUrls = []
   $('.reading-content img, .page-break img, .chapter-content img, .entry-content img').each((_, el) => {
     const src = $(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src') || $(el).attr('srcset')
-    if (src) imageUrls.push(src.split(',')[0].trim().split(' ')[0])
+    if (src) {
+      imageUrls.push(src.split(',')[0].trim().split(' ')[0])
+    }
   })
 
   if (imageUrls.length === 0) {
@@ -274,14 +158,15 @@ async function getChapterData(url, chapterNumber) {
   return { title: title || `Capítulo ${chapterNumber}`, images: cleanUrls }
 }
 
-async function downloadPage(imageUrl, workDir) {
+async function downloadPage(imageUrl) {
   try {
     const res = await axios.get(imageUrl, { responseType: 'arraybuffer', headers: HEADERS, timeout: 25000 })
     const buf = Buffer.from(res.data)
-    if (!buf.length) return []
-    return await dividirTiraPorHuecos(buf, workDir)
+    if (!buf.length) return null
+    const dims = leerDimensionesJpeg(buf)
+    return { buf: buf, width: dims.width, height: dims.height }
   } catch {
-    return []
+    return null
   }
 }
 
@@ -295,7 +180,7 @@ async function mapWithConcurrency(items, limit, mapper) {
       try {
         results[current] = await mapper(items[current], current)
       } catch {
-        results[current] = []
+        results[current] = null
       }
     }
   }
@@ -378,8 +263,7 @@ const handler = async (m, { conn, args, command }) => {
   locks.add(lockKey)
 
   await conn.sendMessage(m.chat, { react: { text: '🕒', key: m.key } })
-  const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dragon_'))
-  const outPath = path.join(workDir, 'out.pdf')
+  const outPath = path.join(os.tmpdir(), `dragon_${Date.now()}.pdf`)
 
   try {
     const collected = []
@@ -389,30 +273,36 @@ const handler = async (m, { conn, args, command }) => {
     if (rangeMatch) {
       const start = parseFloat(rangeMatch[1])
       const end = parseFloat(rangeMatch[2])
-      if (start > end) throw new Error('El rango inicial no puede ser mayor al final')
+      if (start > end) {
+        throw new Error('El rango inicial no puede ser mayor al final')
+      }
       labelCap = `Del ${start} al ${end}`
 
       for (let chapNum = start; chapNum <= end; chapNum++) {
         const { title, images } = await getChapterData(url, chapNum)
         if (!images || !images.length) continue
         seriesTitleName = title.replace(/\s*-\s*Cap[ií]tulo.*$/i, '').trim()
-        const pages = await mapWithConcurrency(images, CONCURRENCY, (imgUrl) => downloadPage(imgUrl, workDir))
+        const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
         for (let i = 0; i < pages.length; i++) {
-          for (let j = 0; j < pages[i].length; j++) collected.push(pages[i][j])
+          if (pages[i]) collected.push(pages[i])
         }
       }
     } else {
       labelCap = `${targetChapterNumber}`
       const { title, images } = await getChapterData(url, targetChapterNumber)
-      if (!images || !images.length) throw new Error('No se encontraron imágenes en el capítulo')
+      if (!images || !images.length) {
+        throw new Error('No se encontraron imágenes en el capítulo')
+      }
       seriesTitleName = title
-      const pages = await mapWithConcurrency(images, CONCURRENCY, (imgUrl) => downloadPage(imgUrl, workDir))
+      const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
       for (let i = 0; i < pages.length; i++) {
-        for (let j = 0; j < pages[i].length; j++) collected.push(pages[i][j])
+        if (pages[i]) collected.push(pages[i])
       }
     }
 
-    if (!collected.length) throw new Error('No se pudo descargar ninguna página')
+    if (!collected.length) {
+      throw new Error('No se pudo descargar ninguna página')
+    }
 
     const pdfBuf = construirPdfDesdeJpegs(collected)
     await fs.promises.writeFile(outPath, pdfBuf)
@@ -434,7 +324,7 @@ const handler = async (m, { conn, args, command }) => {
     await m.reply(`> ✿︎ Ocurrió un error al generar el PDF.\n> *[Detalle: ${error.message || error}]*`)
   } finally {
     locks.delete(lockKey)
-    await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {})
+    await fs.promises.unlink(outPath).catch(() => {})
   }
 }
 
