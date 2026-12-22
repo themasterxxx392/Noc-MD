@@ -8,10 +8,9 @@ import * as cheerio from 'cheerio'
 
 const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
-const TARGET_ALTO = 9000
-const MIN_PASO = 7000
-const MAX_PASO = 12000
-const UMBRAL_HUECO = 22
+const TARGET_ALTO = 3600
+const MIN_PASO = 1800
+const MAX_PASO = 4800
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
@@ -53,7 +52,9 @@ async function detectarFilasHueco(inPath, width, height) {
     const raw = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout)
     if (raw.length < sampleW * sampleH) return null
 
-    const scores = new Float64Array(sampleH)
+    const rowMeans = new Float64Array(sampleH)
+    const rowVars = new Float64Array(sampleH)
+
     for (let sy = 0; sy < sampleH; sy++) {
       const base = sy * sampleW
       let sum = 0
@@ -64,9 +65,16 @@ async function detectarFilasHueco(inPath, width, height) {
         sumSq += v * v
       }
       const mean = sum / sampleW
-      const variance = Math.max(0, (sumSq / sampleW) - (mean * mean))
-      const edgeBonus = (mean > 235 || mean < 20) ? -40 : 0
-      scores[sy] = variance + edgeBonus
+      rowMeans[sy] = mean
+      rowVars[sy] = Math.max(0, (sumSq / sampleW) - (mean * mean))
+    }
+
+    const scores = new Float64Array(sampleH)
+    for (let sy = 0; sy < sampleH; sy++) {
+      const prev = sy > 0 ? rowMeans[sy - 1] : rowMeans[sy]
+      const next = sy + 1 < sampleH ? rowMeans[sy + 1] : rowMeans[sy]
+      const delta = (Math.abs(rowMeans[sy] - prev) + Math.abs(next - rowMeans[sy])) * 0.5
+      scores[sy] = rowVars[sy] + (delta * 18)
     }
 
     return { scores: scores, sampleH: sampleH, scaleY: height / sampleH }
@@ -82,15 +90,15 @@ function elegirCorte(yActual, height, mapa) {
   const minY = yActual + MIN_PASO
   const maxY = Math.min(height - 200, yActual + MAX_PASO)
   if (!mapa || maxY <= minY) {
-    return height
+    return Math.min(height, yActual + TARGET_ALTO)
   }
 
   const sStart = Math.max(1, Math.floor(minY / mapa.scaleY))
   const sEnd = Math.min(mapa.sampleH - 2, Math.ceil(maxY / mapa.scaleY))
-  if (sEnd <= sStart) return height
+  if (sEnd <= sStart) return Math.min(height, yActual + TARGET_ALTO)
 
   let mejorScore = Infinity
-  let mejorSy = -1
+  let mejorSy = Math.round((yActual + TARGET_ALTO) / mapa.scaleY)
 
   for (let sy = sStart; sy <= sEnd; sy++) {
     const s = (mapa.scores[sy - 1] + mapa.scores[sy] + mapa.scores[sy + 1]) / 3
@@ -100,13 +108,9 @@ function elegirCorte(yActual, height, mapa) {
     }
   }
 
-  if (mejorSy < 0 || mejorScore > UMBRAL_HUECO) {
-    return height
-  }
-
   const corte = Math.round(mejorSy * mapa.scaleY)
   if (corte <= yActual + 300 || corte >= height) {
-    return height
+    return Math.min(height, yActual + TARGET_ALTO)
   }
   return corte
 }
@@ -130,11 +134,8 @@ async function dividirTiraPorHuecos(buf, dir) {
     while (y < dims.height) {
       const corteY = elegirCorte(y, dims.height, mapa)
       const h = Math.max(1, corteY - y)
-      if (y === 0 && corteY === dims.height) {
-        return [{ buf: buf, width: dims.width, height: dims.height }]
-      }
-
       const outPath = path.join(dir, `part_${id}_${idx++}.jpg`)
+
       await execFileAsync('ffmpeg', [
         '-y',
         '-i', inPath,
