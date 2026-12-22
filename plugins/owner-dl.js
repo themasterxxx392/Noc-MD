@@ -8,7 +8,9 @@ import * as cheerio from 'cheerio'
 
 const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
-const MAX_ALTO_PAGINA = 7000
+const TARGET_ALTO = 1800
+const MIN_PASO = 1200
+const MAX_PASO = 2400
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
@@ -35,9 +37,80 @@ function leerDimensionesJpeg(buf) {
   return { width: 736, height: 736 }
 }
 
-async function dividirTiraJpeg(buf, dir) {
+async function detectarFilasHueco(inPath, width, height) {
+  const sampleW = 64
+  const sampleH = Math.max(64, Math.min(4000, Math.round((height * sampleW) / Math.max(1, width))))
+  try {
+    const { stdout } = await execFileAsync('ffmpeg', [
+      '-v', 'error',
+      '-i', inPath,
+      '-vf', `scale=${sampleW}:${sampleH},format=gray`,
+      '-f', 'rawvideo',
+      '-'
+    ], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 25000 })
+
+    const raw = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout)
+    if (raw.length < sampleW * sampleH) return null
+
+    const scores = new Float64Array(sampleH)
+    for (let sy = 0; sy < sampleH; sy++) {
+      const base = sy * sampleW
+      let sum = 0
+      let sumSq = 0
+      for (let sx = 0; sx < sampleW; sx++) {
+        const v = raw[base + sx]
+        sum += v
+        sumSq += v * v
+      }
+      const mean = sum / sampleW
+      const variance = Math.max(0, (sumSq / sampleW) - (mean * mean))
+      // Penaliza varianza alta (bordes/rostros) y premia franjas uniformes (claras u oscuras)
+      const edgeBonus = (mean > 235 || mean < 20) ? -40 : 0
+      scores[sy] = variance + edgeBonus
+    }
+
+    return { scores: scores, sampleH: sampleH, scaleY: height / sampleH }
+  } catch {
+    return null
+  }
+}
+
+function elegirCorte(yActual, height, mapa) {
+  const restante = height - yActual
+  if (restante <= MAX_PASO) return height
+
+  const minY = yActual + MIN_PASO
+  const maxY = Math.min(height - 200, yActual + MAX_PASO)
+  if (!mapa || maxY <= minY) {
+    return Math.min(height, yActual + TARGET_ALTO)
+  }
+
+  const sStart = Math.max(1, Math.floor(minY / mapa.scaleY))
+  const sEnd = Math.min(mapa.sampleH - 2, Math.ceil(maxY / mapa.scaleY))
+  if (sEnd <= sStart) return Math.min(height, yActual + TARGET_ALTO)
+
+  let mejorScore = Infinity
+  let mejorSy = Math.round((yActual + TARGET_ALTO) / mapa.scaleY)
+
+  for (let sy = sStart; sy <= sEnd; sy++) {
+    // Promedio de 3 filas para evitar cortes en líneas finas sueltas
+    const s = (mapa.scores[sy - 1] + mapa.scores[sy] + mapa.scores[sy + 1]) / 3
+    if (s < mejorScore) {
+      mejorScore = s
+      mejorSy = sy
+    }
+  }
+
+  const corte = Math.round(mejorSy * mapa.scaleY)
+  if (corte <= yActual + 300 || corte >= height) {
+    return Math.min(height, yActual + TARGET_ALTO)
+  }
+  return corte
+}
+
+async function dividirTiraPorHuecos(buf, dir) {
   const dims = leerDimensionesJpeg(buf)
-  if (dims.height <= MAX_ALTO_PAGINA) {
+  if (dims.height <= MAX_PASO) {
     return [{ buf: buf, width: dims.width, height: dims.height }]
   }
 
@@ -47,9 +120,15 @@ async function dividirTiraJpeg(buf, dir) {
 
   const partes = []
   try {
-    for (let y = 0; y < dims.height; y += MAX_ALTO_PAGINA) {
-      const h = Math.min(MAX_ALTO_PAGINA, dims.height - y)
-      const outPath = path.join(dir, `part_${id}_${y}.jpg`)
+    const mapa = await detectarFilasHueco(inPath, dims.width, dims.height)
+    let y = 0
+    let idx = 0
+
+    while (y < dims.height) {
+      const corteY = elegirCorte(y, dims.height, mapa)
+      const h = Math.max(1, corteY - y)
+      const outPath = path.join(dir, `part_${id}_${idx++}.jpg`)
+
       await execFileAsync('ffmpeg', [
         '-y',
         '-i', inPath,
@@ -57,12 +136,14 @@ async function dividirTiraJpeg(buf, dir) {
         '-q:v', '4',
         outPath
       ], { timeout: 30000 })
+
       const pBuf = await fs.promises.readFile(outPath)
       if (pBuf.length > 500) {
         const pDims = leerDimensionesJpeg(pBuf)
         partes.push({ buf: pBuf, width: pDims.width, height: pDims.height })
       }
       await fs.promises.unlink(outPath).catch(() => {})
+      y = corteY
     }
   } catch {
     return [{ buf: buf, width: dims.width, height: dims.height }]
@@ -191,7 +272,7 @@ async function downloadPage(imageUrl, workDir) {
     const res = await axios.get(imageUrl, { responseType: 'arraybuffer', headers: HEADERS, timeout: 25000 })
     const buf = Buffer.from(res.data)
     if (!buf.length) return []
-    return await dividirTiraJpeg(buf, workDir)
+    return await dividirTiraPorHuecos(buf, workDir)
   } catch {
     return []
   }
