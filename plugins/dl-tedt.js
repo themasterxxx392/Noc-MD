@@ -1,10 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFile } from 'child_process'
-import { promisify } from 'util'
 
-const execFileAsync = promisify(execFile)
 const UPLOAD_URL = 'https://evogb.win/api/upload'
 const MAX_IMAGENES = 40
 const MAX_BYTES = 25 * 1024 * 1024
@@ -35,6 +32,110 @@ function resolverImagen(m) {
   return null
 }
 
+function leerDimensionesJpeg(buf) {
+  let i = 2
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) {
+      i++
+      continue
+    }
+    const marker = buf[i + 1]
+    if (marker === 0xc0 || marker === 0xc2) {
+      const h = buf.readUInt16BE(i + 5)
+      const w = buf.readUInt16BE(i + 7)
+      if (w > 0 && h > 0) return { width: w, height: h }
+    }
+    const len = buf.readUInt16BE(i + 2)
+    if (len < 2) break
+    i += 2 + len
+  }
+  return { width: 736, height: 736 }
+}
+
+function construirPdfDesdeJpegs(jpegs) {
+  const objs = []
+  const pageIds = []
+  let nextId = 3
+
+  for (let i = 0; i < jpegs.length; i++) {
+    const item = jpegs[i]
+    const imgId = nextId++
+    const contentId = nextId++
+    const pageId = nextId++
+    pageIds.push(pageId)
+
+    const w = item.width || 736
+    const h = item.height || 736
+    const streamCmd = `q ${w} 0 0 ${h} 0 0 cm /Im${i} Do Q\n`
+
+    objs.push({
+      id: imgId,
+      header: `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${item.buf.length} >>\nstream\n`,
+      body: item.buf,
+      footer: `\nendstream`
+    })
+
+    objs.push({
+      id: contentId,
+      header: `<< /Length ${Buffer.byteLength(streamCmd, 'latin1')} >>\nstream\n`,
+      body: Buffer.from(streamCmd, 'latin1'),
+      footer: `endstream`
+    })
+
+    objs.push({
+      id: pageId,
+      header: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im${i} ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+      body: null,
+      footer: ''
+    })
+  }
+
+  objs.push({
+    id: 1,
+    header: `<< /Type /Catalog /Pages 2 0 R >>`,
+    body: null,
+    footer: ''
+  })
+
+  objs.push({
+    id: 2,
+    header: `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`,
+    body: null,
+    footer: ''
+  })
+
+  objs.sort((a, b) => a.id - b.id)
+
+  const parts = [Buffer.from('%PDF-1.4\n', 'latin1')]
+  const offsets = [0]
+  let pos = parts[0].length
+
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i]
+    offsets.push(pos)
+    const head = Buffer.from(`${o.id} 0 obj\n${o.header}`, 'latin1')
+    parts.push(head)
+    pos += head.length
+    if (o.body) {
+      parts.push(o.body)
+      pos += o.body.length
+    }
+    const foot = Buffer.from(`${o.footer}\nendobj\n`, 'latin1')
+    parts.push(foot)
+    pos += foot.length
+  }
+
+  const xrefPos = pos
+  let xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+  for (let i = 1; i <= objs.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+  }
+
+  const trailer = `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`
+  parts.push(Buffer.from(xref + trailer, 'latin1'))
+  return Buffer.concat(parts)
+}
+
 async function subirEvogb(buf, mime, nombre) {
   const fd = new FormData()
   fd.append('file', new Blob([buf], { type: mime || 'image/jpeg' }), nombre)
@@ -48,16 +149,16 @@ async function subirEvogb(buf, mime, nombre) {
   return j.url
 }
 
-async function pdfDesdeApi(urls) {
+async function pdfDesdeApi(url) {
   const info = getInfo()
   const base = String(info.evogb || 'https://api.evogb.org').replace(/\/+$/, '')
   const key = info.evogbkey || ''
-  if (!key || !urls.length) return null
+  if (!key || !url) return null
 
   const u = new URL(`${base}/api/converter-img-to-pdf`)
   u.searchParams.set('key', key)
   u.searchParams.set('method', 'url')
-  u.searchParams.set('url', urls[0])
+  u.searchParams.set('url', url)
   u.searchParams.set('orientation', 'portrait')
   u.searchParams.set('pagesize', 'fit')
   u.searchParams.set('margin', '0')
@@ -81,37 +182,6 @@ async function pdfDesdeApi(urls) {
   if (!dr.ok) return null
   const b = Buffer.from(await dr.arrayBuffer())
   return b.subarray(0, 4).toString() === '%PDF' ? b : null
-}
-
-async function pdfConFfmpeg(buffers, exts, outPath) {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'img2pdf_'))
-  const pagePdfs = []
-  try {
-    for (let i = 0; i < buffers.length; i++) {
-      const inFile = path.join(dir, `p${i}.${exts[i]}`)
-      const onePdf = path.join(dir, `p${i}.pdf`)
-      await fs.promises.writeFile(inFile, buffers[i])
-      await execFileAsync('ffmpeg', [
-        '-y',
-        '-i', inFile,
-        '-vf', 'scale=1240:-2:force_original_aspect_ratio=decrease',
-        onePdf
-      ])
-      pagePdfs.push(onePdf)
-    }
-
-    if (pagePdfs.length === 1) {
-      await fs.promises.copyFile(pagePdfs[0], outPath)
-      return
-    }
-
-    const listFile = path.join(dir, 'list.txt')
-    const lines = pagePdfs.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n')
-    await fs.promises.writeFile(listFile, lines)
-    await execFileAsync('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', outPath])
-  } finally {
-    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {})
-  }
 }
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
@@ -139,18 +209,18 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     try {
       let pdfBuf = null
       if (ses.items.length === 1) {
-        pdfBuf = await pdfDesdeApi([ses.items[0].url])
+        pdfBuf = await pdfDesdeApi(ses.items[0].url)
       }
 
       if (!pdfBuf) {
-        const bufs = ses.items.map(x => x.buf)
-        const exts = ses.items.map(x => x.ext)
-        await pdfConFfmpeg(bufs, exts, outPath)
-        pdfBuf = await fs.promises.readFile(outPath)
-      } else {
-        await fs.promises.writeFile(outPath, pdfBuf)
+        const jpegs = ses.items.map(x => {
+          const dims = x.ext === 'jpg' ? leerDimensionesJpeg(x.buf) : { width: 736, height: 736 }
+          return { buf: x.buf, width: dims.width, height: dims.height }
+        })
+        pdfBuf = construirPdfDesdeJpegs(jpegs)
       }
 
+      await fs.promises.writeFile(outPath, pdfBuf)
       const total = ses.items.length
       sesiones.delete(keySes)
 
