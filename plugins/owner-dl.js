@@ -8,9 +8,9 @@ import * as cheerio from 'cheerio'
 
 const execFileAsync = promisify(execFile)
 const CONCURRENCY = 6
-const TARGET_ALTO = 1800
-const MIN_PASO = 1200
-const MAX_PASO = 2400
+const TARGET_ALTO = 8000
+const MIN_PASO = 5000
+const MAX_PASO = 12000
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org/'
