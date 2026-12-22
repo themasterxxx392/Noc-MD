@@ -6,7 +6,7 @@ import * as cheerio from 'cheerio'
 import sharp from 'sharp'
 
 const CONCURRENCY = 6
-const MAX_STRIP_HEIGHT = 14500 // Altura máxima al unir tiras (igual que el original)
+const MAX_STRIP_HEIGHT = 14500
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Referer': 'https://dragontranslation.org'
@@ -124,12 +124,13 @@ async function getChapterData(url, chapterNumber) {
   if (imageUrls.length === 0) {
     $('img').each((_, el) => {
       const src = $(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src')
-      if (src) imageUrls.push(src)
+      if (src && !src.includes('logo') && !src.includes('avatar') && !src.includes('icon')) {
+        imageUrls.push(src)
+      }
     })
   }
 
-  // Filtrar URLs de publicidad y basura común
-  const badKeywords = ['logo', 'avatar', 'cover', 'icon', 'banner', 'brumavale', 'puzzleledge', 'cartel', 'ads', 'promo', 'discord']
+  const adKeywords = ['brumavale', 'puzzleledge', 'cartel-1000']
   const cleanUrls = imageUrls
     .map(img => {
       if (!img) return null
@@ -140,7 +141,7 @@ async function getChapterData(url, chapterNumber) {
     .filter(img => {
       if (!img) return false
       const lower = img.toLowerCase()
-      return !badKeywords.some(word => lower.includes(word))
+      return !adKeywords.some(word => lower.includes(word))
     })
 
   return { title: title || `Capítulo ${chapterNumber}`, images: cleanUrls }
@@ -152,12 +153,10 @@ async function downloadPage(imageUrl) {
     const rawBuf = Buffer.from(res.data)
     if (!rawBuf.length) return null
 
-    // Normaliza cualquier formato (WebP, PNG, JPG) a JPEG real y obtiene medidas exactas
     const { data, info } = await sharp(rawBuf)
       .jpeg({ quality: 88 })
       .toBuffer({ resolveWithObject: true })
 
-    // Descartar banners publicitarios por dimensiones exactas (ej. 1000x622) o imágenes muy pequeñas
     if ((info.width === 1000 && info.height === 622) || info.width < 300 || info.height < 200) {
       return null
     }
@@ -168,7 +167,6 @@ async function downloadPage(imageUrl) {
   }
 }
 
-// Une verticalmente las imágenes consecutivas del mismo ancho para quitar las líneas de corte
 async function unirTirasCapitulo(pages) {
   const validas = pages.filter(Boolean)
   if (!validas.length) return []
@@ -208,7 +206,6 @@ async function unirTirasCapitulo(pages) {
     const actual = validas[i]
     const anterior = grupo[0]
 
-    // Si tiene el mismo ancho (ej. 720px) y al sumarla no excede el límite, la pegamos
     if (actual.width === anterior.width && (alturaAcumulada + actual.height) <= MAX_STRIP_HEIGHT) {
       grupo.push(actual)
       alturaAcumulada += actual.height
@@ -358,7 +355,6 @@ const handler = async (m, { conn, args, command }) => {
       throw new Error('No se pudo descargar ninguna página')
     }
 
-    // Genera miniatura de portada para que WhatsApp muestre la imagen previa del PDF
     const thumbBuf = await sharp(collected[0].buf)
       .resize({ width: 300, height: 300, fit: 'cover', position: 'top' })
       .jpeg({ quality: 80 })
