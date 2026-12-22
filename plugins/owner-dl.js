@@ -3,33 +3,15 @@ import os from 'os'
 import path from 'path'
 import axios from 'axios'
 import * as cheerio from 'cheerio'
+import sharp from 'sharp'
 
 const CONCURRENCY = 6
+const MAX_STRIP_HEIGHT = 14500 // Altura máxima al unir tiras (igual que el original)
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-  'Referer': 'https://dragontranslation.org/'
+  'Referer': 'https://dragontranslation.org'
 }
 const locks = new Set()
-
-function leerDimensionesJpeg(buf) {
-  let i = 2
-  while (i + 9 < buf.length) {
-    if (buf[i] !== 0xff) {
-      i++
-      continue
-    }
-    const marker = buf[i + 1]
-    if (marker === 0xc0 || marker === 0xc2) {
-      const h = buf.readUInt16BE(i + 5)
-      const w = buf.readUInt16BE(i + 7)
-      if (w > 0 && h > 0) return { width: w, height: h }
-    }
-    const len = buf.readUInt16BE(i + 2)
-    if (len < 2) break
-    i += 2 + len
-  }
-  return { width: 736, height: 736 }
-}
 
 function construirPdfDesdeJpegs(jpegs) {
   const objs = []
@@ -43,8 +25,8 @@ function construirPdfDesdeJpegs(jpegs) {
     const pageId = nextId++
     pageIds.push(pageId)
 
-    const w = item.width || 736
-    const h = item.height || 736
+    const w = item.width
+    const h = item.height
     const streamCmd = `q ${w} 0 0 ${h} 0 0 cm /Im${i} Do Q\n`
 
     objs.push({
@@ -142,18 +124,24 @@ async function getChapterData(url, chapterNumber) {
   if (imageUrls.length === 0) {
     $('img').each((_, el) => {
       const src = $(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src')
-      if (src && !src.includes('logo') && !src.includes('avatar') && !src.includes('cover') && !src.includes('icon') && !src.includes('banner')) {
-        imageUrls.push(src)
-      }
+      if (src) imageUrls.push(src)
     })
   }
 
-  const cleanUrls = imageUrls.map(img => {
-    if (!img) return null
-    if (img.startsWith('//')) return 'https:' + img
-    if (img.startsWith('/')) return 'https://dragontranslation.org' + img
-    return img
-  }).filter(Boolean)
+  // Filtrar URLs de publicidad y basura común
+  const badKeywords = ['logo', 'avatar', 'cover', 'icon', 'banner', 'brumavale', 'puzzleledge', 'cartel', 'ads', 'promo', 'discord']
+  const cleanUrls = imageUrls
+    .map(img => {
+      if (!img) return null
+      if (img.startsWith('//')) return 'https:' + img
+      if (img.startsWith('/')) return 'https://dragontranslation.org' + img
+      return img
+    })
+    .filter(img => {
+      if (!img) return false
+      const lower = img.toLowerCase()
+      return !badKeywords.some(word => lower.includes(word))
+    })
 
   return { title: title || `Capítulo ${chapterNumber}`, images: cleanUrls }
 }
@@ -161,13 +149,81 @@ async function getChapterData(url, chapterNumber) {
 async function downloadPage(imageUrl) {
   try {
     const res = await axios.get(imageUrl, { responseType: 'arraybuffer', headers: HEADERS, timeout: 25000 })
-    const buf = Buffer.from(res.data)
-    if (!buf.length) return null
-    const dims = leerDimensionesJpeg(buf)
-    return { buf: buf, width: dims.width, height: dims.height }
+    const rawBuf = Buffer.from(res.data)
+    if (!rawBuf.length) return null
+
+    // Normaliza cualquier formato (WebP, PNG, JPG) a JPEG real y obtiene medidas exactas
+    const { data, info } = await sharp(rawBuf)
+      .jpeg({ quality: 88 })
+      .toBuffer({ resolveWithObject: true })
+
+    // Descartar banners publicitarios por dimensiones exactas (ej. 1000x622) o imágenes muy pequeñas
+    if ((info.width === 1000 && info.height === 622) || info.width < 300 || info.height < 200) {
+      return null
+    }
+
+    return { buf: data, width: info.width, height: info.height }
   } catch {
     return null
   }
+}
+
+// Une verticalmente las imágenes consecutivas del mismo ancho para quitar las líneas de corte
+async function unirTirasCapitulo(pages) {
+  const validas = pages.filter(Boolean)
+  if (!validas.length) return []
+
+  const unidas = []
+  let grupo = [validas[0]]
+  let alturaAcumulada = validas[0].height
+
+  const fusionarGrupo = async (lista) => {
+    if (lista.length === 1) return lista[0]
+    const ancho = lista[0].width
+    const altoTotal = lista.reduce((acc, item) => acc + item.height, 0)
+    let topOffset = 0
+
+    const composites = lista.map(item => {
+      const comp = { input: item.buf, top: topOffset, left: 0 }
+      topOffset += item.height
+      return comp
+    })
+
+    const mergedBuf = await sharp({
+      create: {
+        width: ancho,
+        height: altoTotal,
+        channels: 3,
+        background: { r: 255, g: 255, b: 255 }
+      }
+    })
+      .composite(composites)
+      .jpeg({ quality: 88 })
+      .toBuffer()
+
+    return { buf: mergedBuf, width: ancho, height: altoTotal }
+  }
+
+  for (let i = 1; i < validas.length; i++) {
+    const actual = validas[i]
+    const anterior = grupo[0]
+
+    // Si tiene el mismo ancho (ej. 720px) y al sumarla no excede el límite, la pegamos
+    if (actual.width === anterior.width && (alturaAcumulada + actual.height) <= MAX_STRIP_HEIGHT) {
+      grupo.push(actual)
+      alturaAcumulada += actual.height
+    } else {
+      unidas.push(await fusionarGrupo(grupo))
+      grupo = [actual]
+      alturaAcumulada = actual.height
+    }
+  }
+
+  if (grupo.length > 0) {
+    unidas.push(await fusionarGrupo(grupo))
+  }
+
+  return unidas
 }
 
 async function mapWithConcurrency(items, limit, mapper) {
@@ -192,7 +248,7 @@ async function mapWithConcurrency(items, limit, mapper) {
 
 const handler = async (m, { conn, args, command }) => {
   if (!args[0]) {
-    return m.reply(`❖ Ingresa un enlace de Dragon Translation.\n\n> ❒ *Capítulo:* .${command} https://dragontranslation.org/manga/un-mundo-sin-hombres/ 1\n> ❒ *Rango:* .${command} https://dragontranslation.org/manga/un-mundo-sin-hombres/ 1-5\n> ❒ *Info:* .${command} https://dragontranslation.org/manga/un-mundo-sin-hombres/ info`)
+    return m.reply(`❖ Ingresa un enlace de Dragon Translation.\n\n> ❒ *Capítulo:* .${command} https://dragontranslation.org 1\n> ❒ *Rango:* .${command} https://dragontranslation.org 1-5\n> ❒ *Info:* .${command} https://dragontranslation.org info`)
   }
 
   const url = args[0]
@@ -282,10 +338,9 @@ const handler = async (m, { conn, args, command }) => {
         const { title, images } = await getChapterData(url, chapNum)
         if (!images || !images.length) continue
         seriesTitleName = title.replace(/\s*-\s*Cap[ií]tulo.*$/i, '').trim()
-        const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
-        for (let i = 0; i < pages.length; i++) {
-          if (pages[i]) collected.push(pages[i])
-        }
+        const rawPages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
+        const mergedPages = await unirTirasCapitulo(rawPages)
+        collected.push(...mergedPages)
       }
     } else {
       labelCap = `${targetChapterNumber}`
@@ -294,15 +349,20 @@ const handler = async (m, { conn, args, command }) => {
         throw new Error('No se encontraron imágenes en el capítulo')
       }
       seriesTitleName = title
-      const pages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
-      for (let i = 0; i < pages.length; i++) {
-        if (pages[i]) collected.push(pages[i])
-      }
+      const rawPages = await mapWithConcurrency(images, CONCURRENCY, downloadPage)
+      const mergedPages = await unirTirasCapitulo(rawPages)
+      collected.push(...mergedPages)
     }
 
     if (!collected.length) {
       throw new Error('No se pudo descargar ninguna página')
     }
+
+    // Genera miniatura de portada para que WhatsApp muestre la imagen previa del PDF
+    const thumbBuf = await sharp(collected[0].buf)
+      .resize({ width: 300, height: 300, fit: 'cover', position: 'top' })
+      .jpeg({ quality: 80 })
+      .toBuffer()
 
     const pdfBuf = construirPdfDesdeJpegs(collected)
     await fs.promises.writeFile(outPath, pdfBuf)
@@ -315,6 +375,7 @@ const handler = async (m, { conn, args, command }) => {
       document: { url: outPath },
       mimetype: 'application/pdf',
       fileName: `${safeName}.pdf`,
+      jpegThumbnail: thumbBuf,
       caption: `*[ ${seriesTitleName} ]*\n\n> ❒ *Capítulo(s):* ${labelCap}\n> ❒ *Páginas:* ${collected.length}\n> ❒ *Fuente:* Dragon Translation`
     }, { quoted: m })
 
