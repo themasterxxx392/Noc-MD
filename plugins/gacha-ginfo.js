@@ -36,8 +36,8 @@ const handler = async (m, { conn }) => {
 
   const texto =
     `*❀ Usuario \`${nombre}\`*\n\n` +
-    `ⴵ Claim » *${claim}*\n` +
     `ⴵ RollWaifu » *${roll}*\n` +
+    `ⴵ Claim » *${claim}*\n` +
     `ⴵ Vote » *${vote}*`
 
   return conn.reply(m.chat, texto, m)
