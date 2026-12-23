@@ -2,36 +2,30 @@ import { db } from '../lib/database.js'
 
 const POR_PAGINA = 50
 
-function resolverObjetivo(m, participants = []) {
-  let raw = ''
-  if (m.mentionedJid && m.mentionedJid.length) {
-    raw = m.mentionedJid[0]
-  } else if (m.quoted && m.quoted.sender) {
-    raw = m.quoted.sender
-  } else {
-    raw = m.sender
-  }
-
-  if (raw && raw.endsWith('@lid') && Array.isArray(participants)) {
-    const match = participants.find(p => p.id === raw || p.lid === raw)
-    if (match && match.phoneNumber) {
-      raw = match.phoneNumber
-    }
-  }
-
-  return raw || m.sender
+const resolver = (jid, participants = []) => {
+  if (!jid || !jid.endsWith('@lid')) return jid
+  const p = participants.find(x => x.id === jid || x.lid === jid)
+  return [p?.phoneNumber, p?.jid].find(x => x && x.endsWith('@s.whatsapp.net')) || jid
 }
 
 const handler = async (m, { conn, args, usedPrefix, command, participants }) => {
-  const objetivo = resolverObjetivo(m, participants)
-  const esOtro = objetivo !== m.sender
+  const tokenMencion = args.find(t => /^@\d{6,}$/.test(t))
+  const crudo = m.mentionedJid?.[0]
+    || m.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0]
+    || (tokenMencion ? `${tokenMencion.slice(1)}@s.whatsapp.net` : null)
+    || m.quoted?.sender
+    || m.sender
 
-  let nombre = ''
-  if (!esOtro && m.pushName) {
-    nombre = m.pushName
-  } else {
-    nombre = await conn.getName(objetivo).catch(() => '') || objetivo.split('@')[0]
+  const objetivo = resolver(crudo, participants)
+
+  if (!objetivo.endsWith('@s.whatsapp.net')) {
+    return conn.reply(m.chat, '⚠️ No pude identificar el número de esa persona.', m)
   }
+
+  const esPropio = objetivo === m.sender
+  const nombre = esPropio
+    ? (m.pushName || await conn.getName(objetivo).catch(() => '') || objetivo.split('@')[0])
+    : (await conn.getName(objetivo).catch(() => '') || objetivo.split('@')[0])
 
   const res = await db.query('SELECT * FROM gacha_characters WHERE owner_id = $1', [objetivo])
   const personajes = (res.rows || [])
@@ -40,12 +34,12 @@ const handler = async (m, { conn, args, usedPrefix, command, participants }) => 
 
   const total = personajes.length
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
-  const argPagina = args.find(a => /^\d+$/.test(a))
-  const pedida = argPagina ? parseInt(argPagina, 10) : 1
-  const pagina = Number.isInteger(pedida) && pedida > 0 ? pedida : 1
 
-  if (pagina > paginas) {
-    return conn.reply(m.chat, `ꕥ Esa página no existe. *${nombre}* tiene *${paginas}* página${paginas !== 1 ? 's' : ''} en su harem.`, m)
+  const numero = args.filter(t => !t.startsWith('@')).find(t => /^-?\d+$/.test(t))
+  const pagina = numero === undefined ? 1 : parseInt(numero)
+
+  if (pagina < 1 || pagina > paginas) {
+    return conn.reply(m.chat, `ꕥ Página no válida. Hay un total de *${paginas}* página${paginas !== 1 ? 's' : ''}.`, m)
   }
 
   const lista = personajes
@@ -56,20 +50,17 @@ const handler = async (m, { conn, args, usedPrefix, command, participants }) => 
   let texto = `✿ Personajes reclamados ✿\n\n`
   texto += `⌦ Usuario: *${nombre}*\n`
   texto += `♡ Personajes: *${total}*\n\n`
-  texto += total ? `${lista}\n\n` : `> No tiene personajes reclamados todavía.\n\n`
+  texto += total
+    ? `${lista}\n\n`
+    : `> ${esPropio ? 'No tienes' : 'Esa persona no tiene'} personajes reclamados todavía.\n\n`
   texto += `⌦ _Página *${pagina}* de *${paginas}*_`
 
-  if (paginas > 1 && pagina < paginas) {
-    const sufijo = esOtro ? ` @${objetivo.split('@')[0]}` : ''
-    texto += `\n> _Usa \`${usedPrefix + command} ${pagina + 1}${sufijo}\` para ver la siguiente._`
+  if (pagina < paginas) {
+    const destino = esPropio ? '' : `@${objetivo.split('@')[0]} `
+    texto += `\n> _Usa \`${usedPrefix + command} ${destino}${pagina + 1}\` para ver la siguiente._`
   }
 
-  const opts = { quoted: m }
-  if (esOtro) {
-    opts.mentions = [objetivo]
-  }
-
-  return conn.sendMessage(m.chat, { text: texto, mentions: esOtro ? [objetivo] : [] }, opts)
+  return conn.reply(m.chat, texto, m)
 }
 
 handler.help = ['harem']
