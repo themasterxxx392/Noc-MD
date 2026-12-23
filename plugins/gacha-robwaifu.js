@@ -66,9 +66,6 @@ function formatoTiempo(ms) {
 }
 
 const handler = async (m, { conn, usedPrefix, participants }) => {
-  const mencionado = m.mentionedJid?.[0]
-  if (!mencionado) return m.reply('❀ Debes mencionar a quién le quieres robar.')
-
   const ladron = m.sender
   const claveLadron = `ladron:${ladron}`
   if (activos.has(claveLadron)) return
@@ -76,22 +73,23 @@ const handler = async (m, { conn, usedPrefix, participants }) => {
 
   const clave = `rob:${ladron}`
   let claveVictima = null
-  let anterior = 0
   let reservado = false
   let resuelto = false
 
   try {
-    const victima = await resolverJid(mencionado, participants)
+    const restante = await leerCooldown(clave) - Date.now()
+    if (restante > 0) {
+      return await m.reply(`ꕥ Debes esperar *${formatoTiempo(restante)}* para usar *${usedPrefix || '.'}robwaifu* de nuevo.`)
+    }
+
+    const objetivo = m.mentionedJid?.[0] || m.quoted?.sender
+    if (!objetivo) return await m.reply('❀ Debes mencionar a quién le quieres robar.')
+
+    const victima = await resolverJid(objetivo, participants)
     const nombreLadron = limpiarNombre(m.pushName) || await obtenerNombre(conn, ladron)
 
     if (victima === ladron) {
       return await m.reply(`ꕥ *${nombreLadron}*, no puedes robarte a ti mismo.`)
-    }
-
-    anterior = await leerCooldown(clave)
-    const restante = anterior - Date.now()
-    if (restante > 0) {
-      return await m.reply(`ꕥ Debes esperar *${formatoTiempo(restante)}* para usar *${usedPrefix || '.'}robwaifu* de nuevo.`)
     }
 
     const bloqueo = `victima:${victima}`
@@ -146,7 +144,7 @@ const handler = async (m, { conn, usedPrefix, participants }) => {
 
 handler.help = ['robwaifu']
 handler.tags = ['gacha']
-handler.command = ['robwaifu']
+handler.command = ['robarwaifu', 'robwaifu']
 handler.group = true
 
 export default handler
