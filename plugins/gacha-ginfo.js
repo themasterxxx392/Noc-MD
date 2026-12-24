@@ -46,5 +46,6 @@ const handler = async (m, { conn }) => {
 handler.help = ['ginfo']
 handler.tags = ['gacha']
 handler.command = ['ginfo']
+handler.group = true
 
 export default handler
