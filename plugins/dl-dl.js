@@ -113,8 +113,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
   }
 };
 
-handler.help = ['dl', 'bajar'];
+handler.help = ['dl'];
 handler.tags = ['tools'];
-handler.command = ['dl', 'bajar'];
+handler.command = ['dl'];
 
 export default handler;
