@@ -8,18 +8,11 @@ const normalizar = (texto) => {
   return base.replace(/[^a-z0-9]+/g, ' ').trim() || base
 }
 
-async function cargarSeries() {
-  const series = new Map()
-  try {
-    const data = JSON.parse(await fs.readFile(FILE_PATH, 'utf-8'))
-    for (const serie of Object.values(data)) {
-      if (!Array.isArray(serie?.characters)) continue
-      for (const c of serie.characters) series.set(String(c.id), serie.name || 'Desconocido')
-    }
-  } catch (error) {
-    console.error('Error leyendo characters.json:', error.message)
-  }
-  return series
+async function existeEnGacha(busqueda) {
+  const data = JSON.parse(await fs.readFile(FILE_PATH, 'utf-8'))
+  return Object.values(data).some(serie =>
+    Array.isArray(serie?.characters) && serie.characters.some(c => normalizar(c.name) === busqueda)
+  )
 }
 
 const handler = async (m, { text, usedPrefix, command }) => {
@@ -31,24 +24,16 @@ const handler = async (m, { text, usedPrefix, command }) => {
   try {
     const harem = (await db.query('SELECT * FROM gacha_characters WHERE owner_id = $1', [m.sender])).rows || []
     const busqueda = normalizar(consulta)
-    let coincidencias = harem.filter(p => normalizar(p.name) === busqueda)
+    const personaje = harem
+      .filter(p => normalizar(p.name) === busqueda)
+      .sort((a, b) => Number(a.value) - Number(b.value))[0]
 
-    if (coincidencias.length !== 1 && harem.length) {
-      const series = await cargarSeries()
-      const serieDe = (p) => series.get(String(p.id)) || 'Desconocido'
-
-      if (!coincidencias.length) {
-        coincidencias = harem.filter(p => normalizar(`${p.name} ${serieDe(p)}`) === busqueda).slice(0, 1)
-      } else {
-        const lista = coincidencias.map(p => `> ❒ *${p.name}* (${serieDe(p)})`).join('\n')
-        const ejemplo = `${coincidencias[0].name} ${serieDe(coincidencias[0])}`
-        return m.reply(`ꕥ Tienes varios personajes con ese nombre:\n${lista}\n\nEscribe también la serie » *${usedPrefix + command} ${ejemplo}*`)
-      }
-    }
-
-    const personaje = coincidencias[0]
     if (!personaje) {
-      return m.reply(`ꕥ No tienes a *${consulta.replace(/\*/g, '').slice(0, 60)}* en tu harem.`)
+      const nombre = consulta.replace(/\*/g, '').slice(0, 60)
+      if (!await existeEnGacha(busqueda)) {
+        return m.reply(`ꕥ No se ha encontrado ningún personaje con el nombre *${nombre}*.`)
+      }
+      return m.reply(`ꕥ No tienes a *${nombre}* en tu harem.`)
     }
 
     const res = await db.query('UPDATE gacha_characters SET owner_id = $1 WHERE id = $2', [null, personaje.id])
