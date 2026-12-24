@@ -8,9 +8,9 @@ if (!name) return m.reply("❌ Escribe un nombre para el bot.\n\nEjemplo:\n/setb
 await db.query(`UPDATE subbots SET name = $1 WHERE id = $2`, [name, id.replace(/:\d+/, '')]);
 m.reply(`✅ Nombre del bot actualizado a:\n*${name}*`);
 };
-handler.help = ["setbotname <name>"];
+handler.help = ["setbotname"];
 handler.tags = ["jadibot"];
-handler.command = /^setbotname$/i;
+handler.command = ["setbotname"];
 handler.owner = true;
 
 export default handler;
