@@ -144,5 +144,6 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 handler.help = ['vote']
 handler.tags = ['gacha']
 handler.command = ['vote', 'votar']
+handler.group = true
 
 export default handler
