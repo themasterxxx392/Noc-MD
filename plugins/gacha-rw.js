@@ -270,5 +270,6 @@ const handler = async (message, { conn, usedPrefix, command, participants }) => 
 handler.help = ['rw']
 handler.tags = ['gacha']
 handler.command = ['rw', 'rollwaifu']
+handler.group = true
 
 export default handler
