@@ -59,8 +59,8 @@ if (!prefixMatch) return
 handler.help = ['> ', '=> ', '=']
 handler.tags = ['owner']
 handler.customPrefix = /^=?>\s?/
-handler.command = /(?:)/i
-handler.owner = true
+//handler.command = /(?:)/i
+//handler.owner = true
 
 export default handler
 
