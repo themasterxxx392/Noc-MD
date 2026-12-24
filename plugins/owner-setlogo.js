@@ -8,7 +8,7 @@ if (!url || !url.startsWith("http")) return m.reply("❌ Proporcione una URL vá
 await db.query(`UPDATE subbots SET logo_url = $1 WHERE id = $2`, [url, id.replace(/:\d+/, '')]);
 m.reply("✅ Foto/logo del bot actualizada correctamente.");
 };
-handler.help = ["setlogo <url>"];
+handler.help = ["setlogo"];
 handler.tags = ["jadibot"];
 handler.command = /^setlogo$/i;
 handler.owner = true;
