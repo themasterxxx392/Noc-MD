@@ -66,5 +66,6 @@ const handler = async (m, { conn, args, usedPrefix, command, participants }) => 
 handler.help = ['harem']
 handler.tags = ['gacha']
 handler.command = ['harem']
+handler.group = true
 
 export default handler
