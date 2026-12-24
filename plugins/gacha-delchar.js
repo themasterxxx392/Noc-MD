@@ -8,11 +8,11 @@ const normalizar = (texto) => {
   return base.replace(/[^a-z0-9]+/g, ' ').trim() || base
 }
 
-async function existeEnGacha(busqueda) {
+async function buscarEnGacha(busqueda) {
   const data = JSON.parse(await fs.readFile(FILE_PATH, 'utf-8'))
-  return Object.values(data).some(serie =>
-    Array.isArray(serie?.characters) && serie.characters.some(c => normalizar(c.name) === busqueda)
-  )
+  return Object.values(data)
+    .flatMap(serie => Array.isArray(serie?.characters) ? serie.characters : [])
+    .find(c => normalizar(c.name) === busqueda)
 }
 
 const handler = async (m, { text, usedPrefix, command }) => {
@@ -24,16 +24,14 @@ const handler = async (m, { text, usedPrefix, command }) => {
   try {
     const harem = (await db.query('SELECT * FROM gacha_characters WHERE owner_id = $1', [m.sender])).rows || []
     const busqueda = normalizar(consulta)
-    const personaje = harem
-      .filter(p => normalizar(p.name) === busqueda)
-      .sort((a, b) => Number(a.value) - Number(b.value))[0]
+    const personaje = harem.find(p => normalizar(p.name) === busqueda)
 
     if (!personaje) {
-      const nombre = consulta.replace(/\*/g, '').slice(0, 60)
-      if (!await existeEnGacha(busqueda)) {
-        return m.reply(`ꕥ No se ha encontrado ningún personaje con el nombre *${nombre}*.`)
+      const existente = await buscarEnGacha(busqueda)
+      if (!existente) {
+        return m.reply(`ꕥ No se ha encontrado ningún personaje con el nombre *${consulta.replace(/\*/g, '').slice(0, 60)}*.`)
       }
-      return m.reply(`ꕥ No tienes a *${nombre}* en tu harem.`)
+      return m.reply(`ꕥ No tienes a *${existente.name}* en tu harem.`)
     }
 
     const res = await db.query('UPDATE gacha_characters SET owner_id = $1 WHERE id = $2', [null, personaje.id])
