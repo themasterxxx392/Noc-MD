@@ -114,7 +114,25 @@ async function nsfwActivo(chat) {
   }
 }
 
-const handler = async (m, { conn, text, usedPrefix, command }) => {
+const limpiarJid = (jid) => String(jid || '').replace(/:\d+(?=@)/, '')
+
+async function estaEnGrupo(jid, participants) {
+  const miembros = new Set(
+    (participants || []).flatMap(p => [p?.phoneNumber, p?.jid, p?.id, p?.lid]).filter(Boolean).map(limpiarJid)
+  )
+  if (!miembros.size) return false
+  if (miembros.has(limpiarJid(jid))) return true
+
+  try {
+    const res = await db.query('SELECT * FROM usuarios WHERE id = $1', [jid])
+    const lid = res.rows?.[0]?.lid
+    return !!lid && miembros.has(limpiarJid(lid))
+  } catch {
+    return false
+  }
+}
+
+const handler = async (m, { conn, text, usedPrefix, command, participants }) => {
   const busqueda = normalizar(text)
   if (!busqueda) {
     return m.reply(`ꕥ Ingresa el nombre del personaje que deseas buscar.\n> Ejemplo: *${usedPrefix}${command} Rikka Theoto*`)
@@ -144,9 +162,13 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
     const mentions = []
     if (ownerId) {
       const tag = ownerId.split('@')[0]
-      const nombreDueno = await conn.getName(ownerId).then(n => (typeof n === 'string' && n.trim() ? n : tag)).catch(() => tag)
-      estado = `Reclamado por @${tag} (${nombreDueno})`
-      mentions.push(ownerId)
+      if (m.isGroup && await estaEnGrupo(ownerId, participants)) {
+        estado = `Reclamado por @${tag}`
+        mentions.push(ownerId)
+      } else {
+        const nombreDueno = await conn.getName(ownerId).then(n => (typeof n === 'string' && n.trim() ? n : tag)).catch(() => tag)
+        estado = `Reclamado por ${nombreDueno}`
+      }
     }
 
     const infoTexto =
