@@ -176,5 +176,6 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 handler.help = ['winfo']
 handler.tags = ['gacha']
 handler.command = ['winfo']
+handler.group = true
 
 export default handler
