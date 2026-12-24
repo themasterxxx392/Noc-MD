@@ -19,6 +19,8 @@ const CAMPOS_USUARIO = {
   crime: 0
 }
 
+globalThis.__gachaCooldowns = globalThis.__gachaCooldowns || new Map()
+
 const resolver = (jid, participants = []) => {
   if (!jid || !jid.endsWith('@lid')) return jid
   const p = participants.find(x => x.id === jid || x.lid === jid)
@@ -71,8 +73,9 @@ const handler = async (m, { conn, args, usedPrefix, command, participants }) => 
     }
 
     const memoria = globalThis.__gachaCooldowns
-    for (const clave of [objetivo, `claim:${objetivo}`, `vote:${objetivo}`]) {
-      memoria?.set(clave, 0)
+    for (const clave of [objetivo, `claim:${objetivo}`, `vote:${objetivo}`, `rob:${objetivo}`]) {
+      memoria.set(clave, 0)
+      globalThis.__robwaifuCooldowns?.delete(clave)
       await db.query(
         `INSERT INTO gacha_cooldowns (user_id, next_roll_at)
          VALUES ($1, $2)
