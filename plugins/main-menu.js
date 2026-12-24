@@ -1,12 +1,64 @@
 import moment from 'moment-timezone'
 import { xpRange } from '../lib/levelling.js'
-import { db } from '../lib/postgres.js'
-import fs from "fs"
+import { db, getSubbotConfig } from '../lib/postgres.js'
+import { getUrlInfo, prepareWAMessageMedia } from '@whiskeysockets/baileys'
 
 const LINK = 'https://themasterxxx392.github.io/bot/'
 
 const NEWSLETTER_JID = '120363411871314247@newsletter'
 const NEWSLETTER_NAME = 'Rem Bot • Canal'
+const NOMBRE_BASE = 'Rem Bot'
+const PREVIA_TTL = 60 * 60 * 1000
+const LOGO_MAX = 5 * 1024 * 1024
+
+const previas = new Map()
+
+async function conCache(clave, crear) {
+  const guardada = previas.get(clave)
+  if (guardada && Date.now() - guardada.t < PREVIA_TTL) return guardada.valor
+  const valor = await crear()
+  if (!valor) return null
+  if (previas.size >= 50) previas.delete(previas.keys().next().value)
+  previas.set(clave, { valor, t: Date.now() })
+  return valor
+}
+
+const previaWeb = (conn) => conCache('web', () => getUrlInfo(LINK, {
+  thumbnailWidth: 192,
+  fetchOpts: { timeout: 5000 },
+  uploadImage: conn.waUploadToServer
+}))
+
+const previaLogo = (conn, url) => conCache(`logo:${url}`, async () => {
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) })
+  if (!res.ok) throw new Error(`el logo respondió ${res.status}`)
+  if (Number(res.headers.get('content-length')) > LOGO_MAX) throw new Error('el logo pesa demasiado')
+  const imagen = Buffer.from(await res.arrayBuffer())
+  if (imagen.length > LOGO_MAX) throw new Error('el logo pesa demasiado')
+  const { imageMessage } = await prepareWAMessageMedia({ image: imagen }, {
+    upload: conn.waUploadToServer,
+    mediaTypeOverride: 'thumbnail-link'
+  })
+  return imageMessage
+})
+
+async function crearPrevia(conn, nombre, logo) {
+  const avisar = (e) => console.error('[menu] vista previa:', e.message)
+  const web = await previaWeb(conn).catch(avisar)
+  const imagen = logo ? await previaLogo(conn, logo).catch(avisar) : null
+  const previa = {
+    'canonical-url': LINK,
+    description: '',
+    ...(web || {}),
+    'matched-text': LINK,
+    title: String(web?.title || `✨ ${NOMBRE_BASE} • Menú Principal`).replace(NOMBRE_BASE, () => nombre)
+  }
+  if (imagen) {
+    previa.highQualityThumbnail = imagen
+    previa.jpegThumbnail = imagen.jpegThumbnail ? Buffer.from(imagen.jpegThumbnail) : undefined
+  }
+  return previa
+}
 
 const tags = {
 main: 'ℹ️ INFOBOT',
@@ -26,7 +78,7 @@ owner: '👑 OWNER'
 }
 
 const defaultMenu = {
-before: `┌ Rem Bot ┐
+before: `┌ %nombre ┐
 
 *• Web:* ${LINK}
 *• Fecha:* %fecha
@@ -45,6 +97,8 @@ const handler = async (m, { conn, usedPrefix: _p, args }) => {
 const chatId = m.key?.remoteJid;
 
 const name = m.pushName || 'sin name';
+const config = await getSubbotConfig(conn.user?.id);
+const nombre = String(config.name || NOMBRE_BASE);
 const fecha = moment.tz('America/Lima').format('DD/MM/YYYY');
 const hora = moment.tz('America/Lima').format('HH:mm:ss');
 const _uptime = process.uptime() * 1000;
@@ -118,7 +172,7 @@ text += defaultMenu.footer;
 text += defaultMenu.after;
 
 const replace = {
-'%': '%', p: _p, name,
+'%': '%', p: _p, name, nombre,
 limit: user.limite || 0,
 level: user.level || 0,
 role: user.role || '-',
@@ -137,8 +191,10 @@ nna2: info.nna
 text = String(text).replace(new RegExp(`%(${Object.keys(replace).join('|')})`, 'g'), (_, key) => replace[key] ?? '');
 
 try {
+  const linkPreview = config.name || config.logo_url ? await crearPrevia(conn, nombre, config.logo_url) : undefined;
   await conn.sendMessage(chatId, {
     text: text,
+    linkPreview,
     contextInfo: {
       mentionedJid: await conn.parseMention(text),
       isForwarded: true,
@@ -170,8 +226,7 @@ const clockString = ms => {
 
 const toNum = n => {
   n = Number(n || 0)
-  return n >= 1_000_000 ? (n / 1_000_000).toFixed(1) + 'M'
-    : n >= 1_000 ? (n / 1_000).toFixed(1) + 'k'
+  return n >= 1000000 ? (n / 1000000).toFixed(1) + 'M'
+    : n >= 1000 ? (n / 1000).toFixed(1) + 'k'
     : n.toString()
 }
-  
