@@ -11,7 +11,8 @@ let handler = async (m, _2) => {
 
 //if (m.fromMe) return
 const { conn, isOwner, isROwner, args, text, metadata } = _2
-if (!isOwner) return
+const esCreador = isROwner || global.owner.some(([v]) => `${String(v).replace(/\D/g, '')}@s.whatsapp.net` === m.sender)
+if (!esCreador && !(conn === globalThis.conn && isOwner)) return
 
 let prefixMatch = (m.originalText || m.text)?.match(/^=?>\s?/)
 if (!prefixMatch) return
@@ -58,8 +59,8 @@ if (!prefixMatch) return
 handler.help = ['> ', '=> ', '=']
 handler.tags = ['owner']
 handler.customPrefix = /^=?>\s?/
-//handler.command = /(?:)/i
-//handler.owner = true
+handler.command = /(?:)/i
+handler.owner = true
 
 export default handler
 
