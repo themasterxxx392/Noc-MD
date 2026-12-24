@@ -23,6 +23,27 @@ const FIXED_OWNERS = [
   "51972409783@s.whatsapp.net"
 ];
 
+const SOLO_PRINCIPAL = [
+  "owner-update.js",
+  "owner-db.js",
+  "owner-restart.js",
+  "owner-resetuser.js",
+  "owner-banUser.js",
+  "owner-getplugin.js"
+];
+
+let marcaRef = null;
+let marcaBase = {};
+
+function aplicarMarca(config) {
+  if (marcaRef !== globalThis.info) {
+    marcaRef = globalThis.info;
+    marcaBase = { wm: info.wm, img2: info.img2 };
+  }
+  info.wm = config.name || marcaBase.wm;
+  info.img2 = config.logo_url || marcaBase.img2;
+}
+
 const DEFAULT_ANTIFAKE_PREFIXES = ["91", "92", "222", "93", "265", "213", "225", "226", "240", "241", "61", "249", "62", "966", "229", "244", "40", "49", "20", "963", "967", "234", "256", "243", "210", "212", "971", "974", "968", "965", "962", "961", "964", "263", "970"];
 
 globalThis.__handlerIntervals?.forEach(id => clearInterval(id));
@@ -404,8 +425,7 @@ export async function handler(conn, m) {
   const nowTs = Date.now();
 
   const config = await getSubbotConfig(botId);
-  info.wm = config.name ?? info.wm;
-  info.img2 = config.logo_url ?? info.img2;
+  aplicarMarca(config);
 
   if (nowTs - (chatSeen.get(chatId) || 0) > CHAT_TTL) {
     chatSeen.set(chatId, nowTs);
@@ -753,6 +773,7 @@ export async function handler(conn, m) {
     if (await isUserBanned()) return;
 
     if (plugin.owner && !isOwner) return m.reply("⚠️ Tu que? no eres mi propietario para venir a dame orden 🙄, solo el dueño del sub-bot o el owner puede usar este comando.");
+    if (!isCreator && !(conn === globalThis.conn && isOwner) && SOLO_PRINCIPAL.some(f => global.plugins[f] === plugin)) return m.reply("⚠️ Este comando solo lo puede usar el dueño del bot principal.");
     if (plugin.rowner && !isROwner) return m.reply("⚠️ Tu que? no eres mi propietario para venir a dame orden 🙄.");
     if (plugin.admin && !m.isAdmin) return m.reply("🤨 No eres admins. Solo los admins pueden usar este comando.");
     if (plugin.botAdmin && !botIsAdmin) return m.reply(`⚠️ haz admin al Bot "YO" para poder usar este comando.`);
