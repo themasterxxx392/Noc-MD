@@ -196,5 +196,6 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 handler.help = ['series', 'animeinfo']
 handler.tags = ['gacha']
 handler.command = ['series', 'animeinfo']
+handler.group = true
 
 export default handler
