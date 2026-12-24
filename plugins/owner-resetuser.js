@@ -97,7 +97,7 @@ const handler = async (m, { conn, args, usedPrefix, command, participants }) => 
   }
 }
 
-handler.help = ['resetuser']
+handler.help = ['resetuser @usuario']
 handler.tags = ['owner']
 handler.command = ['resetuser']
 handler.owner = true
