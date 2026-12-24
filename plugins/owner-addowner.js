@@ -37,8 +37,8 @@ return m.reply(`✅ Removido como owner: @${display}`, { mentions: [jidToSave] }
 console.error(err);
 }};
 handler.help = ["addowner", "delowner"];
-handler.tags = ["jadibot"];
-handler.command = /^(addowner|delowner)$/i;
+handler.tags = ["owner"];
+handler.command = ["addowner", ["delowner"];
 handler.owner = true;
 
 export default handler;
