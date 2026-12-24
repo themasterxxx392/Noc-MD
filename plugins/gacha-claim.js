@@ -2,9 +2,11 @@ import { db } from '../lib/database.js'
 
 const COOLDOWN_MS = 15 * 60 * 1000
 
+globalThis.__gachaCooldowns = globalThis.__gachaCooldowns || new Map()
+
 const reclamando = new Set()
 
-const cooldowns = new Map()
+const cooldowns = globalThis.__gachaCooldowns
 
 async function cargarCooldown(clave) {
   if (cooldowns.has(clave)) return
