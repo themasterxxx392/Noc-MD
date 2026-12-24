@@ -6,8 +6,10 @@ const VOTO_MIN = 100
 const VOTO_MAX = 200
 const COOLDOWN_MS = 60 * 60 * 1000
 
+globalThis.__gachaCooldowns = globalThis.__gachaCooldowns || new Map()
+
 const votando = new Set()
-const cooldowns = new Map()
+const cooldowns = globalThis.__gachaCooldowns
 let cache = { mtime: 0, personajes: [] }
 
 async function cargarCooldown(clave) {
