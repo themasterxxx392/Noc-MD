@@ -28,19 +28,17 @@ const handler = async (m, { conn }) => {
 
   const nombre = m.pushName || await conn.getName(sender).catch(() => '') || sender.split('@')[0]
 
-  const [claim, roll, vote, rob] = await Promise.all([
+  const [claim, roll, vote] = await Promise.all([
     restante(`claim:${sender}`),
     restante(sender),
-    restante(`vote:${sender}`),
-    restante(`rob:${sender}`)
+    restante(`vote:${sender}`)
   ])
 
   const texto =
     `*❀ Usuario \`${nombre}\`*\n\n` +
     `ⴵ RollWaifu » *${roll}*\n` +
     `ⴵ Claim » *${claim}*\n` +
-    `ⴵ Vote » *${vote}*\n` +
-    `ⴵ RobWaifu » *${rob}*`
+    `ⴵ Vote » *${vote}*`
 
   return conn.reply(m.chat, texto, m)
 }
