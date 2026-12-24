@@ -14,13 +14,14 @@ const HEADERS = {
 
 globalThis.__gachaRolls = globalThis.__gachaRolls || new Map()
 globalThis.__gachaRecientes = globalThis.__gachaRecientes || new Map()
+globalThis.__gachaCooldowns = globalThis.__gachaCooldowns || new Map()
 
 export const lastRollsByChat = globalThis.__gachaRolls
 const recientes = globalThis.__gachaRecientes
 
 let cache = { mtime: 0, personajes: [] }
 
-const cooldowns = new Map()
+const cooldowns = globalThis.__gachaCooldowns
 
 async function cargarCooldown(clave) {
   if (cooldowns.has(clave)) return
@@ -270,6 +271,5 @@ const handler = async (message, { conn, usedPrefix, command, participants }) => 
 handler.help = ['rw']
 handler.tags = ['gacha']
 handler.command = ['rw', 'rollwaifu']
-handler.group = true
 
 export default handler
