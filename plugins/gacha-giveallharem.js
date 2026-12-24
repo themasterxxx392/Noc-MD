@@ -137,6 +137,7 @@ const handler = async (m, { conn, participants, command }) => {
 handler.help = ['giveallharem']
 handler.tags = ['gacha']
 handler.command = ['giveallharem']
+handler.group = true
 handler.customPrefix = /^aceptar$/i
 handler.exp = 0
 
