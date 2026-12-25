@@ -51,7 +51,7 @@ async function crearPrevia(conn, nombre, logo) {
     description: '',
     ...(web || {}),
     'matched-text': LINK,
-    title: String(web?.title || `✨ ${NOMBRE_BASE} • Menú Principal`).replace(NOMBRE_BASE, () => nombre)
+    title: nombre || web?.title || `✨ ${NOMBRE_BASE} • Menú Principal`
   }
   if (imagen) {
     previa.highQualityThumbnail = imagen
@@ -191,7 +191,7 @@ nna2: info.nna
 text = String(text).replace(new RegExp(`%(${Object.keys(replace).join('|')})`, 'g'), (_, key) => replace[key] ?? '');
 
 try {
-  const linkPreview = config.name || config.logo_url ? await crearPrevia(conn, nombre, config.logo_url) : undefined;
+  const linkPreview = config.name || config.logo_url ? await crearPrevia(conn, config.name ? nombre : '', config.logo_url) : undefined;
   await conn.sendMessage(chatId, {
     text: text,
     linkPreview,
