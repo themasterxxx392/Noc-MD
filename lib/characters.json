@@ -24992,40 +24992,432 @@
         "value": 7880
       },
       {
-        "id": "9900021",
+        "id": "1200500",
         "name": "Kiev",
         "gender": "Mujer",
         "tags": ["kiev_(azur_lane)"],
         "value": 7430
       },
       {
-        "id": "9900022",
+        "id": "1200501",
         "name": "Foch",
         "gender": "Mujer",
         "tags": ["foch_(azur_lane)"],
         "value": 7670
-      }
-    ]
-  },
-  "zf5lyiuk": {
-    "name": "Owozu",
-    "characters": [
+      },
       {
-       "id": "1200465",
-       "name": "Sutaru Rakkun",
-       "gender": "Mujer",
-       "tags": ["rakkun_sutaru"],
-       "value": 7773
-     },
-     {
-       "id": "1200466",
-       "name": "Karma",
-       "gender": "Mujer",
-       "tags": ["karma_(vtuber)"],
-       "value": 7777
-     },
-     {
-       "id": "1200467",
+        "id": "1200502",
+        "name": "Prince Of Wales",
+        "gender": "Mujer",
+        "tags": ["prince_of_wales_(azur_lane)"],
+        "value": 8539
+      },
+      {
+        "id": "1200503",
+        "name": "Portland",
+        "gender": "Mujer",
+        "tags": ["portland_(azur_lane)"],
+        "value": 7492
+      },
+      {
+        "id": "1200504",
+        "name": "Indianapolis",
+        "gender": "Mujer",
+        "tags": ["indianapolis_(azur_lane)"],
+        "value": 8328
+      },
+      {
+        "id": "1200505",
+        "name": "Champagne",
+        "gender": "Mujer",
+        "tags": ["champagne_(azur_lane)"],
+        "value": 8922
+      },
+      {
+        "id": "1200506",
+        "name": "Vestal",
+        "gender": "Mujer",
+        "tags": ["vestal_(azur_lane)"],
+        "value": 9394
+      },
+      {
+        "id": "1200507",
+        "name": "Nagara",
+        "gender": "Mujer",
+        "tags": ["nagara_(azur_lane)"],
+        "value": 7282
+      },
+      {
+        "id": "1200508",
+        "name": "Jintsuu",
+        "gender": "Mujer",
+        "tags": ["jintsuu_(azur_lane)"],
+        "value": 8944
+      },
+      {
+        "id": "1200509",
+        "name": "Cygnet",
+        "gender": "Mujer",
+        "tags": ["cygnet_(azur_lane)"],
+        "value": 7929
+      },
+      {
+        "id": "1200510",
+        "name": "Icarus",
+        "gender": "Mujer",
+        "tags": ["icarus_(azur_lane)"],
+        "value": 7450
+      },
+      {
+        "id": "1200511",
+        "name": "Acasta",
+        "gender": "Mujer",
+        "tags": ["acasta_(azur_lane)"],
+        "value": 7320
+      },
+      {
+        "id": "1200512",
+        "name": "Ardent",
+        "gender": "Mujer",
+        "tags": ["ardent_(azur_lane)"],
+        "value": 7280
+      },
+      {
+        "id": "1200513",
+        "name": "Leander",
+        "gender": "Mujer",
+        "tags": ["leander_(azur_lane)"],
+        "value": 7590
+      },
+      {
+        "id": "1200514",
+        "name": "Penelope",
+        "gender": "Mujer",
+        "tags": ["penelope_(azur_lane)"],
+        "value": 7840
+      },
+      {
+        "id": "1200515",
+        "name": "Argus",
+        "gender": "Mujer",
+        "tags": ["argus_(azur_lane)"],
+        "value": 7610
+      },
+      {
+        "id": "1200516",
+        "name": "Centaur",
+        "gender": "Mujer",
+        "tags": ["centaur_(azur_lane)"],
+        "value": 8120
+      },
+      {
+        "id": "1200517",
+        "name": "Newcastle",
+        "gender": "Mujer",
+        "tags": ["newcastle_(azur_lane)"],
+        "value": 7540
+      },
+      {
+        "id": "1200518",
+        "name": "Norfolk",
+        "gender": "Mujer",
+        "tags": ["norfolk_(azur_lane)"],
+        "value": 7210
+      },
+      {
+        "id": "1200519",
+        "name": "Suffolk",
+        "gender": "Mujer",
+        "tags": ["suffolk_(azur_lane)"],
+        "value": 7370
+      },
+      {
+        "id": "1200520",
+        "name": "Dorsetshire",
+        "gender": "Mujer",
+        "tags": ["dorsetshire_(azur_lane)"],
+        "value": 7680
+      },
+      {
+        "id": "1200521",
+        "name": "London",
+        "gender": "Mujer",
+        "tags": ["london_(azur_lane)"],
+        "value": 7930
+      },
+      {
+        "id": "1200522",
+        "name": "Shropshire",
+        "gender": "Mujer",
+        "tags": ["shropshire_(azur_lane)"],
+        "value": 7260
+      },
+      {
+        "id": "1200523",
+        "name": "Sussex",
+        "gender": "Mujer",
+        "tags": ["sussex_(azur_lane)"],
+        "value": 7390
+      },
+      {
+        "id": "1200524",
+        "name": "Valiant",
+        "gender": "Mujer",
+        "tags": ["valiant_(azur_lane)"],
+        "value": 7880
+      },
+      {
+        "id": "1200525",
+        "name": "Shirayuki",
+        "gender": "Mujer",
+        "tags": ["shirayuki_(azur_lane)"],
+        "value": 7410
+      },
+      {
+        "id": "1200526",
+        "name": "Miyuki",
+        "gender": "Mujer",
+        "tags": ["miyuki_(azur_lane)"],
+        "value": 7340
+      },
+      {
+        "id": "1200527",
+        "name": "Hibiki (Azur Lane)",
+        "gender": "Mujer",
+        "tags": ["hibiki_(azur_lane)"],
+        "value": 7760
+      },
+      {
+        "id": "1200528",
+        "name": "Nowaki",
+        "gender": "Mujer",
+        "tags": ["nowaki_(azur_lane)"],
+        "value": 7490
+      },
+      {
+        "id": "1200529",
+        "name": "Isuzu",
+        "gender": "Mujer",
+        "tags": ["isuzu_(azur_lane)"],
+        "value": 7180
+      },
+      {
+        "id": "1200530",
+        "name": "Kinu",
+        "gender": "Mujer",
+        "tags": ["kinu_(azur_lane)"],
+        "value": 7520
+      },
+      {
+        "id": "1200531",
+        "name": "Ashigara",
+        "gender": "Mujer",
+        "tags": ["ashigara_(azur_lane)"],
+        "value": 7640
+      },
+      {
+        "id": "1200532",
+        "name": "Haguro",
+        "gender": "Mujer",
+        "tags": ["haguro_(azur_lane)"],
+        "value": 7470
+      },
+      {
+        "id": "1200533",
+        "name": "Maya",
+        "gender": "Mujer",
+        "tags": ["maya_(azur_lane)"],
+        "value": 8050
+      },
+      {
+        "id": "1200534",
+        "name": "Choukai",
+        "gender": "Mujer",
+        "tags": ["choukai_(azur_lane)"],
+        "value": 8190
+      },
+      {
+        "id": "1200535",
+        "name": "Kumano",
+        "gender": "Mujer",
+        "tags": ["kumano_(azur_lane)"],
+        "value": 8240
+      },
+      {
+        "id": "1200536",
+        "name": "Kongou",
+        "gender": "Mujer",
+        "tags": ["kongou_(azur_lane)"],
+        "value": 7820
+      },
+      {
+        "id": "1200537",
+        "name": "Hiei",
+        "gender": "Mujer",
+        "tags": ["hiei_(azur_lane)"],
+        "value": 8090
+      },
+      {
+        "id": "1200538",
+        "name": "Haruna (Azur Lane)",
+        "gender": "Mujer",
+        "tags": ["haruna_(azur_lane)"],
+        "value": 7750
+      },
+      {
+        "id": "1200539",
+        "name": "Kirishima",
+        "gender": "Mujer",
+        "tags": ["kirishima_(azur_lane)"],
+        "value": 7690
+      },
+      {
+        "id": "1200540",
+        "name": "Fu Shun",
+        "gender": "Mujer",
+        "tags": ["fu_shun_(azur_lane)"],
+        "value": 7560
+      },
+      {
+        "id": "1200541",
+        "name": "An Shan",
+        "gender": "Mujer",
+        "tags": ["an_shan_(azur_lane)"],
+        "value": 7710
+      },
+      {
+        "id": "1200542",
+        "name": "Chang Chun",
+        "gender": "Mujer",
+        "tags": ["chang_chun_(azur_lane)"],
+        "value": 7740
+      },
+      {
+        "id": "1200543",
+        "name": "Tai Yuan",
+        "gender": "Mujer",
+        "tags": ["tai_yuan_(azur_lane)"],
+        "value": 7630
+      },
+      {
+        "id": "1200544",
+        "name": "Murmansk",
+        "gender": "Mujer",
+        "tags": ["murmansk_(azur_lane)"],
+        "value": 7870
+      },
+      {
+        "id": "1200545",
+        "name": "Gremyashchy",
+        "gender": "Mujer",
+        "tags": ["gremyashchy_(azur_lane)"],
+        "value": 7790
+      },
+      {
+        "id": "1200546",
+        "name": "Svirepy",
+        "gender": "Mujer",
+        "tags": ["svirepy_(azur_lane)"],
+        "value": 7430
+      },
+      {
+        "id": "1200547",
+        "name": "Tartu",
+        "gender": "Mujer",
+        "tags": ["tartu_(azur_lane)"],
+        "value": 7580
+      },
+      {
+        "id": "1200548",
+        "name": "Vauquelin",
+        "gender": "Mujer",
+        "tags": ["vauquelin_(azur_lane)"],
+        "value": 7660
+      },
+      {
+        "id": "1200549",
+        "name": "Maestrale",
+        "gender": "Mujer",
+        "tags": ["maestrale_(azur_lane)"],
+        "value": 7380
+      },
+      {
+        "id": "1200550",
+        "name": "Libeccio",
+        "gender": "Mujer",
+        "tags": ["libeccio_(azur_lane)"],
+        "value": 7510
+      },
+      {
+        "id": "1200551",
+        "name": "Vittorio Cuniberti",
+        "gender": "Mujer",
+        "tags": ["vittorio_cuniberti_(azur_lane)"],
+        "value": 7460
+      },
+      {
+        "id": "1200552",
+        "name": "Pompeo Magno",
+        "gender": "Mujer",
+        "tags": ["pompeo_magno_(azur_lane)"],
+        "value": 7910
+      },
+      {
+        "id": "1200553",
+        "name": "Attilio Regolo",
+        "gender": "Mujer",
+        "tags": ["attilio_regolo_(azur_lane)"],
+        "value": 7620
+      },
+      {
+        "id": "1200554",
+        "name": "Conte di Cavour",
+        "gender": "Mujer",
+        "tags": ["conte_di_cavour_(azur_lane)"],
+        "value": 7190
+      },
+      {
+        "id": "1200555",
+        "name": "Giulio Cesare",
+        "gender": "Mujer",
+        "tags": ["giulio_cesare_(azur_lane)"],
+        "value": 7770
+      },
+      {
+        "id": "1200556",
+        "name": "Nautilus",
+        "gender": "Mujer",
+        "tags": ["nautilus_(azur_lane)"],
+        "value": 7350
+      },
+      {
+        "id": "1200557",
+        "name": "Tennessee",
+        "gender": "Mujer",
+        "tags": ["tennessee_(azur_lane)"],
+        "value": 7290
+      },
+      {
+        "id": "1200558",
+        "name": "Colorado",
+        "gender": "Mujer",
+        "tags": ["colorado_(azur_lane)"],
+        "value": 7720
+      },
+      {
+        "id": "1200559",
+        "name": "Minneapolis",
+        "gender": "Mujer",
+        "tags": ["minoneapolis_(azur_lane)"],
+        "value": 8030
+      },
+      {
+        "id": "1200560",
+        "name": "Atlanta",
+        "gender": "Mujer",
+        "tags": ["atlanta_(azur_lane)"],
+        "value": 7480
+      }
        "name": "SiriVT",
        "gender": "Mujer",
        "tags": ["siri_(vtuber)"],
@@ -25140,419 +25532,6 @@
        "gender": "Mujer",
        "tags": ["iwasaki_honoka"],
        "value": 7171
-     },
-     {
-        "id": "9900006",
-        "name": "Prince Of Wales",
-        "gender": "Mujer",
-        "tags": ["prince_of_wales_(azur_lane)"],
-        "value": 8539
-      },
-      {
-        "id": "9900007",        
-       "name": "Portland",
-        "gender": "Mujer",
-        "tags": ["portland_(azur_lane)"],
-        "value": 7492
-      },
-      {
-        "id": "9900008",
-        "name": "Indianapolis",
-        "gender": "Mujer",
-        "tags": ["indianapolis_(azur_lane)"],
-        "value": 8328
-      },
-      {
-        "id": "1200486",
-        "name": "Champagne",
-        "gender": "Mujer",
-        "tags": ["champagne_(azur_lane)"],
-        "value": 8922
-      },
-      {
-        "id": "9900010",
-        "name": "Vestal",
-        "gender": "Mujer",
-        "tags": ["vestal_(azur_lane)"],
-        "value": 9394
-      },
-      {
-        "id": "9900011",
-        "name": "Nagara",
-        "gender": "Mujer",
-        "tags": ["nagara_(azur_lane)"],
-        "value": 7282
-      },
-      {
-        "id": "9900012",
-        "name": "Jintsuu",
-        "gender": "Mujer",
-        "tags": ["jintsuu_(azur_lane)"],
-        "value": 8944
-      },
-      {
-        "id": "9900013",
-        "name": "Cygnet",
-        "gender": "Mujer",
-        "tags": ["cygnet_(azur_lane)"],
-        "value": 7929
-     },
-     {
-        "id": "9900014",
-        "name": "Icarus",
-        "gender": "Mujer",
-        "tags": ["icarus_(azur_lane)"],
-        "value": 7450
-      },
-      {
-        "id": "9900015",
-        "name": "Acasta",
-        "gender": "Mujer",
-        "tags": ["acasta_(azur_lane)"],
-        "value": 7320
-      },
-      {
-        "id": "9900016",
-        "name": "Ardent",
-        "gender": "Mujer",
-        "tags": ["ardent_(azur_lane)"],
-        "value": 7280
-      },
-      {
-        "id": "9900017",
-        "name": "Leander",
-        "gender": "Mujer",
-        "tags": ["leander_(azur_lane)"],
-        "value": 7590
-      },
-      {
-        "id": "9900018",
-        "name": "Penelope",
-        "gender": "Mujer",
-        "tags": ["penelope_(azur_lane)"],
-        "value": 7840
-      },
-      {
-        "id": "9900019",
-        "name": "Argus",
-        "gender": "Mujer",
-        "tags": ["argus_(azur_lane)"],
-        "value": 7610
-      },
-      {
-        "id": "9900020",
-        "name": "Centaur",
-        "gender": "Mujer",
-        "tags": ["centaur_(azur_lane)"],
-        "value": 8120
-      },
-      {
-        "id": "1200498",
-        "name": "Newcastle",
-        "gender": "Mujer",
-        "tags": ["newcastle_(azur_lane)"],
-        "value": 7540
-      },
-      {
-        "id": "1200499",
-        "name": "Norfolk",
-        "gender": "Mujer",
-        "tags": ["norfolk_(azur_lane)"],
-        "value": 7210
-      },
-      {
-        "id": "1200500",
-        "name": "Suffolk",
-        "gender": "Mujer",
-        "tags": ["suffolk_(azur_lane)"],
-        "value": 7370
-      },
-      {
-        "id": "1200501",
-        "name": "Dorsetshire",
-        "gender": "Mujer",
-        "tags": ["dorsetshire_(azur_lane)"],
-        "value": 7680
-      },
-      {
-        "id": "1200502",
-        "name": "London",
-        "gender": "Mujer",
-        "tags": ["london_(azur_lane)"],
-        "value": 7930
-      },
-      {
-        "id": "1200503",
-        "name": "Shropshire",
-        "gender": "Mujer",
-        "tags": ["shropshire_(azur_lane)"],
-        "value": 7260
-      },
-      {
-        "id": "1200504",
-        "name": "Sussex",
-        "gender": "Mujer",
-        "tags": ["sussex_(azur_lane)"],
-        "value": 7390
-      },
-      {
-        "id": "1200505",
-        "name": "Valiant",
-        "gender": "Mujer",
-        "tags": ["valiant_(azur_lane)"],
-        "value": 7880
-      },
-      {
-        "id": "1200506",
-        "name": "Shirayuki",
-        "gender": "Mujer",
-        "tags": ["shirayuki_(azur_lane)"],
-        "value": 7410
-      },
-      {
-        "id": "1200507",
-        "name": "Miyuki",
-        "gender": "Mujer",
-        "tags": ["miyuki_(azur_lane)"],
-        "value": 7340
-      },
-      {
-        "id": "1200508",
-        "name": "Hibiki (Azur Lane)",
-        "gender": "Mujer",
-        "tags": ["hibiki_(azur_lane)"],
-        "value": 7760
-      },
-      {
-        "id": "1200509",
-        "name": "Nowaki",
-        "gender": "Mujer",
-        "tags": ["nowaki_(azur_lane)"],
-        "value": 7490
-      },
-      {
-        "id": "1200510",
-        "name": "Isuzu",
-        "gender": "Mujer",
-        "tags": ["isuzu_(azur_lane)"],
-        "value": 7180
-      },
-      {
-        "id": "1200511",
-        "name": "Kinu",
-        "gender": "Mujer",
-        "tags": ["kinu_(azur_lane)"],
-        "value": 7520
-      },
-      {
-        "id": "1200512",
-        "name": "Ashigara",
-        "gender": "Mujer",
-        "tags": ["ashigara_(azur_lane)"],
-        "value": 7640
-      },
-      {
-        "id": "1200513",
-        "name": "Haguro",
-        "gender": "Mujer",
-        "tags": ["haguro_(azur_lane)"],
-        "value": 7470
-      },
-      {
-        "id": "1200514",
-        "name": "Maya",
-        "gender": "Mujer",
-        "tags": ["maya_(azur_lane)"],
-        "value": 8050
-      },
-      {
-        "id": "1200515",
-        "name": "Choukai",
-        "gender": "Mujer",
-        "tags": ["choukai_(azur_lane)"],
-        "value": 8190
-      },
-      {
-        "id": "1200516",
-        "name": "Kumano",
-        "gender": "Mujer",
-        "tags": ["kumano_(azur_lane)"],
-        "value": 8240
-      },
-      {
-        "id": "1200517",
-        "name": "Kongou",
-        "gender": "Mujer",
-        "tags": ["kongou_(azur_lane)"],
-        "value": 7820
-      },
-      {
-        "id": "1200518",
-        "name": "Hiei",
-        "gender": "Mujer",
-        "tags": ["hiei_(azur_lane)"],
-        "value": 8090
-      },
-      {
-        "id": "1200519",
-        "name": "Haruna (Azur Lane)",
-        "gender": "Mujer",
-        "tags": ["haruna_(azur_lane)"],
-        "value": 7750
-      },
-      {
-        "id": "1200520",
-        "name": "Kirishima",
-        "gender": "Mujer",
-        "tags": ["kirishima_(azur_lane)"],
-        "value": 7690
-      },
-      {
-        "id": "1200521",
-        "name": "Fu Shun",
-        "gender": "Mujer",
-        "tags": ["fu_shun_(azur_lane)"],
-        "value": 7560
-      },
-      {
-        "id": "1200522",
-        "name": "An Shan",
-        "gender": "Mujer",
-        "tags": ["an_shan_(azur_lane)"],
-        "value": 7710
-      },
-      {
-        "id": "1200523",
-        "name": "Chang Chun",
-        "gender": "Mujer",
-        "tags": ["chang_chun_(azur_lane)"],
-        "value": 7740
-      },
-      {
-        "id": "1200524",
-        "name": "Tai Yuan",
-        "gender": "Mujer",
-        "tags": ["tai_yuan_(azur_lane)"],
-        "value": 7630
-      },
-      {
-        "id": "1200525",
-        "name": "Murmansk",
-        "gender": "Mujer",
-        "tags": ["murmansk_(azur_lane)"],
-        "value": 7870
-      },
-      {
-        "id": "1200526",
-        "name": "Gremyashchy",
-        "gender": "Mujer",
-        "tags": ["gremyashchy_(azur_lane)"],
-        "value": 7790
-      },
-      {
-        "id": "1200527",
-        "name": "Svirepy",
-        "gender": "Mujer",
-        "tags": ["svirepy_(azur_lane)"],
-        "value": 7430
-      },
-      {
-        "id": "1200528",
-        "name": "Tartu",
-        "gender": "Mujer",
-        "tags": ["tartu_(azur_lane)"],
-        "value": 7580
-      },
-      {
-        "id": "1200529",
-        "name": "Vauquelin",
-        "gender": "Mujer",
-        "tags": ["vauquelin_(azur_lane)"],
-        "value": 7660
-      },
-      {
-        "id": "1200530",
-        "name": "Maestrale",
-        "gender": "Mujer",
-        "tags": ["maestrale_(azur_lane)"],
-        "value": 7380
-      },
-      {
-        "id": "1200531",
-        "name": "Libeccio",
-        "gender": "Mujer",
-        "tags": ["libeccio_(azur_lane)"],
-        "value": 7510
-      },
-      {
-        "id": "1200532",
-        "name": "Vittorio Cuniberti",
-        "gender": "Mujer",
-        "tags": ["vittorio_cuniberti_(azur_lane)"],
-        "value": 7460
-      },
-      {
-        "id": "1200533",
-        "name": "Pompeo Magno",
-        "gender": "Mujer",
-        "tags": ["pompeo_magno_(azur_lane)"],
-        "value": 7910
-      },
-      {
-        "id": "1200534",
-        "name": "Attilio Regolo",
-        "gender": "Mujer",
-        "tags": ["attilio_regolo_(azur_lane)"],
-        "value": 7620
-      },
-      {
-        "id": "1200535",
-        "name": "Conte di Cavour",
-        "gender": "Mujer",
-        "tags": ["conte_di_cavour_(azur_lane)"],
-        "value": 7190
-      },
-      {
-        "id": "1200536",
-        "name": "Giulio Cesare",
-        "gender": "Mujer",
-        "tags": ["giulio_cesare_(azur_lane)"],
-        "value": 7770
-      },
-      {
-        "id": "1200537",
-        "name": "Nautilus",
-        "gender": "Mujer",
-        "tags": ["nautilus_(azur_lane)"],
-        "value": 7350
-      },
-      {
-        "id": "1200538",
-        "name": "Tennessee",
-        "gender": "Mujer",
-        "tags": ["tennessee_(azur_lane)"],
-        "value": 7290
-      },
-      {
-        "id": "1200539",
-        "name": "Colorado",
-        "gender": "Mujer",
-        "tags": ["colorado_(azur_lane)"],
-        "value": 7720
-      },
-      {
-        "id": "1200540",
-        "name": "Minneapolis",
-        "gender": "Mujer",
-        "tags": ["minoneapolis_(azur_lane)"],
-        "value": 8030
-      },
-      {
-        "id": "1200541",
-        "name": "Atlanta",
-        "gender": "Mujer",
-        "tags": ["atlanta_(azur_lane)"],
-        "value": 7480
      }
     ]
   }
