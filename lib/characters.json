@@ -18043,7 +18043,7 @@
       },
       {
         "id": "325413",
-        "name": "Jessica",
+        "name": "Jessica (Arknights)",
         "gender": "Mujer",
         "tags": ["jessica_(arknights)"],
         "value": 7540
@@ -18348,13 +18348,6 @@
         "gender": "Mujer",
         "tags": ["robin_(arknights)"],
         "value": 7530
-      },
-      {
-        "id": "325562",
-        "name": "Sussurro",
-        "gender": "Mujer",
-        "tags": ["sussurro_(arknights)"],
-        "value": 7620
       },
       {
         "id": "325563",
@@ -19061,7 +19054,7 @@
       },
       {
         "id": "412104",
-        "name": "Okita Souji",
+        "name": "Okita Souji (Fate)",
         "gender": "Mujer",
         "tags": ["okita_souji_(fate)"],
         "value": 7985
@@ -23929,7 +23922,7 @@
       },
       {
         "id": "1200328",
-        "name": "Sheffield",
+        "name": "Sheffield (Azur Lane)",
         "gender": "Mujer",
         "tags": ["sheffield_(azur_lane)"],
         "value": 8192
@@ -24419,7 +24412,7 @@
       },
       {
         "id": "1200399",
-        "name": "Hornet",
+        "name": "Hornet (Azur Lane)",
         "gender": "Mujer",
         "tags": ["hornet_(azur_lane)"],
         "value": 6723
@@ -25168,7 +25161,7 @@
       },
       {
         "id": "1200506",
-        "name": "Shirayuki",
+        "name": "Shirayuki (Azur Lane)",
         "gender": "Mujer",
         "tags": ["shirayuki_(azur_lane)"],
         "value": 7410
