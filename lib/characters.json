@@ -1068,14 +1068,14 @@
         "value": 6945
       },
       {
-        "id": "325322",
+        "id": "9900003",
         "name": "Kokona",
         "gender": "Mujer",
         "tags": ["kokona_(blue_archive)"],
         "value": 7850
       },
       {
-        "id": "325323",
+        "id": "9900004",
         "name": "Konoka",
         "gender": "Mujer",
         "tags": ["konoka_(blue_archive)"],
@@ -12116,14 +12116,14 @@
         "value": 6370
       },
       {
-        "id": "325317",
+        "id": "9900001",
         "name": "Shea Haulia",
         "gender": "Mujer",
         "tags": ["shea_haulia"],
         "value": 7842
       },
       {
-        "id": "325319",
+        "id": "9900002",
         "name": "Shizuku Yaegashi",
         "gender": "Mujer",
         "tags": ["yaegashi_shizuku"],
@@ -24698,7 +24698,7 @@
         "value": 7248
       },
       {
-        "id": "1200438",
+        "id": "9900005",
         "name": "Chiyoda (Azur Lane)",
         "gender": "Mujer",
         "tags": ["chiyoda_(azur_lane)"],
@@ -24887,7 +24887,7 @@
         "value": 7190
       },
       {
-        "id": "1200483",
+        "id": "9900006",
         "name": "Lexington",
         "gender": "Mujer",
         "tags": ["lexington_(azur_lane)"],
@@ -24908,7 +24908,7 @@
         "value": 7910
       },
       {
-        "id": "1200486",
+        "id": "9900009",
         "name": "Renown",
         "gender": "Mujer",
         "tags": ["renown_(azur_lane)"],
@@ -24992,14 +24992,14 @@
         "value": 7880
       },
       {
-        "id": "1200498",
+        "id": "9900021",
         "name": "Kiev",
         "gender": "Mujer",
         "tags": ["kiev_(azur_lane)"],
         "value": 7430
       },
       {
-        "id": "1200499",
+        "id": "9900022",
         "name": "Foch",
         "gender": "Mujer",
         "tags": ["foch_(azur_lane)"],
@@ -25142,21 +25142,21 @@
        "value": 7171
      },
      {
-        "id": "1200483",
+        "id": "9900006",
         "name": "Prince Of Wales",
         "gender": "Mujer",
         "tags": ["prince_of_wales_(azur_lane)"],
         "value": 8539
       },
       {
-        "id": "1200484",        
+        "id": "9900007",        
        "name": "Portland",
         "gender": "Mujer",
         "tags": ["portland_(azur_lane)"],
         "value": 7492
       },
       {
-        "id": "1200485",
+        "id": "9900008",
         "name": "Indianapolis",
         "gender": "Mujer",
         "tags": ["indianapolis_(azur_lane)"],
@@ -25170,77 +25170,77 @@
         "value": 8922
       },
       {
-        "id": "1200487",
+        "id": "9900010",
         "name": "Vestal",
         "gender": "Mujer",
         "tags": ["vestal_(azur_lane)"],
         "value": 9394
       },
       {
-        "id": "1200488",
+        "id": "9900011",
         "name": "Nagara",
         "gender": "Mujer",
         "tags": ["nagara_(azur_lane)"],
         "value": 7282
       },
       {
-        "id": "1200489",
+        "id": "9900012",
         "name": "Jintsuu",
         "gender": "Mujer",
         "tags": ["jintsuu_(azur_lane)"],
         "value": 8944
       },
       {
-        "id": "1200490",
+        "id": "9900013",
         "name": "Cygnet",
         "gender": "Mujer",
         "tags": ["cygnet_(azur_lane)"],
         "value": 7929
      },
      {
-        "id": "1200491",
+        "id": "9900014",
         "name": "Icarus",
         "gender": "Mujer",
         "tags": ["icarus_(azur_lane)"],
         "value": 7450
       },
       {
-        "id": "1200492",
+        "id": "9900015",
         "name": "Acasta",
         "gender": "Mujer",
         "tags": ["acasta_(azur_lane)"],
         "value": 7320
       },
       {
-        "id": "1200493",
+        "id": "9900016",
         "name": "Ardent",
         "gender": "Mujer",
         "tags": ["ardent_(azur_lane)"],
         "value": 7280
       },
       {
-        "id": "1200494",
+        "id": "9900017",
         "name": "Leander",
         "gender": "Mujer",
         "tags": ["leander_(azur_lane)"],
         "value": 7590
       },
       {
-        "id": "1200495",
+        "id": "9900018",
         "name": "Penelope",
         "gender": "Mujer",
         "tags": ["penelope_(azur_lane)"],
         "value": 7840
       },
       {
-        "id": "1200496",
+        "id": "9900019",
         "name": "Argus",
         "gender": "Mujer",
         "tags": ["argus_(azur_lane)"],
         "value": 7610
       },
       {
-        "id": "1200497",
+        "id": "9900020",
         "name": "Centaur",
         "gender": "Mujer",
         "tags": ["centaur_(azur_lane)"],
