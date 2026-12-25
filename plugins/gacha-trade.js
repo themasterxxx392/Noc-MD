@@ -101,7 +101,7 @@ async function aceptar(m, conn) {
     }
 
     await conn.sendMessage(m.chat, {
-      text: `「✿」Intercambio aceptado!\n\n✦ ${sesion.nombreEmisor} » *${recibe.name}*\n✦ ${sesion.nombreReceptor} » *${entrega.name}*`,
+      text: `「✿」Intercambio aceptado!\n\n✦ ${sesion.nombreEmisor} » *${sesion.nombreRecibe}*\n✦ ${sesion.nombreReceptor} » *${sesion.nombreEntrega}*`,
       mentions: [sesion.emisor, sesion.receptor]
     }, { quoted: m })
   } catch (error) {
@@ -131,26 +131,24 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
     for (const parte of partes) {
       const busqueda = normalizar(parte)
-      const encontrados = personajes.filter(p => normalizar(p.name) === busqueda)
-      if (!encontrados.length) {
+      const encontrado = personajes.find(p => normalizar(p.name) === busqueda)
+      if (!encontrado) {
         return m.reply(`ꕥ No se ha encontrado ningún personaje con el nombre *${limpiar(parte).slice(0, 60)}*.`)
       }
-      const filas = await Promise.all(encontrados.map(p => leerPersonaje(p.id)))
-      elegidos.push({ nombre: encontrados[0].name, filas: filas.filter(f => f?.owner_id) })
+      elegidos.push(encontrado)
     }
 
     const [dado, pedido] = elegidos
-    const entrega = dado.filas.find(f => f.owner_id === emisor)
-    const recibe = pedido.filas.find(f => f.owner_id !== emisor)
+    const [entrega, recibe] = await Promise.all(elegidos.map(p => leerPersonaje(p.id)))
 
-    if (!entrega) {
-      return m.reply(`ꕥ No tienes a *${dado.nombre}* en tu harem.`)
+    if (entrega?.owner_id !== emisor) {
+      return m.reply(`ꕥ No tienes a *${dado.name}* en tu harem.`)
     }
-    if (!pedido.filas.length) {
-      return m.reply(`ꕥ *${pedido.nombre}* no tiene dueño, no se puede intercambiar.`)
+    if (!recibe?.owner_id) {
+      return m.reply(`ꕥ *${pedido.name}* no tiene dueño, no se puede intercambiar.`)
     }
-    if (!recibe) {
-      return m.reply(`ꕥ *${pedido.nombre}* ya es tuyo.`)
+    if (recibe.owner_id === emisor) {
+      return m.reply(`ꕥ *${pedido.name}* ya es tuyo.`)
     }
 
     const receptor = recibe.owner_id
@@ -159,8 +157,8 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
     const texto =
       `「✿」 *${nombreEmisor}* ${MARCA}.\n\n` +
-      `✦ [${nombreEmisor}] » *${entrega.name}* (${valorDe(entrega)})\n` +
-      `✦ [${nombreReceptor}] » *${recibe.name}* (${valorDe(recibe)})\n\n` +
+      `✦ [${nombreEmisor}] » *${dado.name}* (${valorDe(entrega)})\n` +
+      `✦ [${nombreReceptor}] » *${pedido.name}* (${valorDe(recibe)})\n\n` +
       `✐ Para aceptar responde a este mensaje con "aceptar", expira en 60 segundos.`
 
     const enviado = await conn.sendMessage(m.chat, { text: texto, mentions: [receptor] }, { quoted: m })
@@ -173,6 +171,8 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
       receptor,
       nombreEmisor,
       nombreReceptor,
+      nombreEntrega: dado.name,
+      nombreRecibe: pedido.name,
       idEntrega: String(entrega.id),
       idRecibe: String(recibe.id),
       texto,
